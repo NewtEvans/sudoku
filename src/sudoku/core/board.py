@@ -17,8 +17,15 @@ class Board:
     """
 
     def __init__(self, cells: list[int], givens: frozenset[int]) -> None:
-        self._cells = cells
-        self._givens = givens
+        if len(cells) != CELLS:
+            raise ValueError(f"expected {CELLS} cells, got {len(cells)}")
+        for value in cells:
+            _check_value(value)
+        for index in givens:
+            if not 0 <= index < CELLS or cells[index] == EMPTY:
+                raise ValueError(f"given at index {index} must be a filled cell")
+        self._cells = list(cells)
+        self._givens = frozenset(givens)
 
     @classmethod
     def from_string(cls, text: str) -> Board:
@@ -44,16 +51,28 @@ class Board:
         index = _index(row, col)
         if index in self._givens:
             raise ValueError(f"cell ({row}, {col}) is a given and cannot be changed")
-        if not 0 <= value <= SIZE:
-            raise ValueError(f"value must be 0-{SIZE}, got {value}")
+        _check_value(value)
         self._cells[index] = value
 
     def is_given(self, row: int, col: int) -> bool:
         return _index(row, col) in self._givens
 
     def to_string(self) -> str:
-        """Serialize to 81 characters, with 0 for empty cells."""
+        """Serialize the current values to 81 characters, with 0 for empty cells.
+
+        Givens are not marked, so from_string() on the result treats every
+        filled cell as a given. Saving a game in progress belongs to the game
+        state (core/game.py), not to the board.
+        """
         return "".join(str(value) for value in self._cells)
+
+
+def _check_value(value: int) -> None:
+    # bool is a subclass of int, but True is not a sudoku digit.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"value must be an int, got {type(value).__name__}")
+    if not 0 <= value <= SIZE:
+        raise ValueError(f"value must be 0-{SIZE}, got {value}")
 
 
 def _index(row: int, col: int) -> int:

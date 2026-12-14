@@ -81,6 +81,33 @@ class TestSet:
         with pytest.raises(ValueError, match="value"):
             board.set(0, 2, value)
 
+    @pytest.mark.parametrize("value", [4.0, 4.5, True, "4"])
+    def test_rejects_non_int_value(self, board: Board, value: object) -> None:
+        with pytest.raises(TypeError, match="int"):
+            board.set(0, 2, value)  # type: ignore[arg-type]
+        assert board.get(0, 2) == 0
+
+
+class TestConstructor:
+    def test_copies_the_cells_list(self) -> None:
+        cells = [0] * 81
+        cells[0] = 5
+        board = Board(cells, frozenset({0}))
+        cells[0] = 7
+        assert board.get(0, 0) == 5
+
+    def test_rejects_wrong_number_of_cells(self) -> None:
+        with pytest.raises(ValueError, match="81"):
+            Board([0] * 80, frozenset())
+
+    def test_rejects_value_out_of_range(self) -> None:
+        with pytest.raises(ValueError, match="value"):
+            Board([10] + [0] * 80, frozenset())
+
+    def test_rejects_given_on_empty_cell(self) -> None:
+        with pytest.raises(ValueError, match="given"):
+            Board([0] * 81, frozenset({0}))
+
 
 class TestIndexValidation:
     @pytest.mark.parametrize(("row", "col"), [(-1, 0), (9, 0), (0, -1), (0, 9)])

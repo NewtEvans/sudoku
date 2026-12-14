@@ -17,5 +17,5 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 1. One GitHub issue → one branch (`feat/...`, `fix/...`, `chore/...`) → one PR with `Closes #N`.
 2. Before each commit: ruff check, ruff format --check and pytest all pass.
 3. Commit messages follow Conventional Commits (`feat:`, `fix:`, `test:`, `chore:`, `docs:`).
-4. The agent pushes and opens PRs. **Only the user merges.** Never merge, and never push to `main` directly.
+4. The agent pushes its branch. It opens the PR when `gh` is available; otherwise it drafts the PR title and body for the maintainer. **Only the maintainer merges.** Never merge, and never push to `main` directly.
 5. After each PR, stop and summarize: what was done, the key lesson, the next step.

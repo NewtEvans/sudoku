@@ -119,3 +119,18 @@ class TestToString:
     def test_includes_user_values(self, board: Board) -> None:
         board.set(0, 2, 4)
         assert board.to_string()[2] == "4"
+
+
+class TestCopy:
+    def test_copy_is_independent(self, board: Board) -> None:
+        duplicate = board.copy()
+        duplicate.set(0, 2, 4)
+        assert duplicate.get(0, 2) == 4
+        assert board.get(0, 2) == 0
+
+    def test_copy_keeps_values_and_givens(self, board: Board) -> None:
+        board.set(0, 2, 4)
+        duplicate = board.copy()
+        assert duplicate.to_string() == board.to_string()
+        assert duplicate.is_given(0, 0)
+        assert not duplicate.is_given(0, 2)

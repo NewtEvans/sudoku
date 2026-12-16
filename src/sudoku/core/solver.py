@@ -1,14 +1,15 @@
 """Backtracking solver: finds and counts the solutions of a board."""
 
 from collections.abc import Iterator
+from functools import cache
 from itertools import islice
 
 from sudoku.core.board import EMPTY, SIZE, Board
 from sudoku.core.rules import BOX, Cell, find_conflicts
 
-# A set of digits is stored as an int: bit n is on when digit n is in the set.
-# This keeps the search fast, because it tests candidates many thousands of times.
-_ALL_DIGITS = sum(1 << digit for digit in range(1, SIZE + 1))
+type Move = tuple[Cell, int]
+
+_DIGITS = range(1, SIZE + 1)
 
 
 def solve(board: Board) -> Board | None:
@@ -41,7 +42,9 @@ def _solutions(board: Board) -> Iterator[dict[Cell, int]]:
     if find_conflicts(board):
         return
 
-    rows, cols, boxes = [0] * SIZE, [0] * SIZE, [0] * SIZE  # Digits already used.
+    # Digits already placed in each row, column and box, see _units(). Each set is
+    # stored as an int to keep the search fast: bit n is on when it holds digit n.
+    used = [0] * (3 * SIZE)
     empty: set[Cell] = set()
     for row in range(SIZE):
         for col in range(SIZE):
@@ -49,43 +52,59 @@ def _solutions(board: Board) -> Iterator[dict[Cell, int]]:
             if value == EMPTY:
                 empty.add((row, col))
             else:
-                bit = 1 << value
-                rows[row] |= bit
-                cols[col] |= bit
-                boxes[_box(row, col)] |= bit
+                for unit in _units(row, col):
+                    used[unit] |= 1 << value
     filled: dict[Cell, int] = {}
-
-    def candidates(cell: Cell) -> int:
-        row, col = cell
-        return _ALL_DIGITS & ~(rows[row] | cols[col] | boxes[_box(row, col)])
 
     def search() -> Iterator[dict[Cell, int]]:
         if not empty:
             yield filled.copy()
             return
-        # The cell with the fewest candidates gives the fewest branches to try.
-        cell = min(empty, key=lambda c: candidates(c).bit_count())
-        options = candidates(cell)
-        row, col = cell
-        box = _box(row, col)
-        empty.remove(cell)
-        for digit in range(1, SIZE + 1):
+        for cell, digit in _next_moves(empty, used):
             bit = 1 << digit
-            if not options & bit:
-                continue
+            empty.remove(cell)
             filled[cell] = digit
-            rows[row] ^= bit
-            cols[col] ^= bit
-            boxes[box] ^= bit
+            for unit in _units(*cell):
+                used[unit] |= bit
             yield from search()
-            rows[row] ^= bit
-            cols[col] ^= bit
-            boxes[box] ^= bit
-        filled.pop(cell, None)
-        empty.add(cell)
+            for unit in _units(*cell):
+                used[unit] ^= bit
+            del filled[cell]
+            empty.add(cell)
 
     yield from search()
 
 
-def _box(row: int, col: int) -> int:
-    return row // BOX * BOX + col // BOX
+def _next_moves(empty: set[Cell], used: list[int]) -> list[Move]:
+    """Return the shortest list of moves of which exactly one must be right.
+
+    Such a list answers "which digit goes in this cell?" or "where in this row,
+    column or box does this digit go?". Asking both keeps the search small: with
+    cells alone, some boards without a solution take minutes. An empty list is a
+    dead end, so the search has to go back.
+    """
+    places: dict[tuple[int, int], list[Move]] = {
+        (unit, digit): []
+        for unit, digits in enumerate(used)
+        for digit in _DIGITS
+        if not digits >> digit & 1
+    }
+    choices: list[list[Move]] = []
+    for cell in empty:
+        units = _units(*cell)
+        taken = used[units[0]] | used[units[1]] | used[units[2]]
+        moves = [(cell, digit) for digit in _DIGITS if not taken >> digit & 1]
+        if len(moves) <= 1:
+            return moves  # A forced move or a dead end: no need to look further.
+        choices.append(moves)
+        for move in moves:
+            for unit in units:
+                places[unit, move[1]].append(move)
+    return min([*choices, *places.values()], key=len)
+
+
+@cache
+def _units(row: int, col: int) -> tuple[int, int, int]:
+    """Number the row (0-8), column (9-17) and box (18-26) of a cell."""
+    box = row // BOX * BOX + col // BOX
+    return row, SIZE + col, 2 * SIZE + box

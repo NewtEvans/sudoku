@@ -22,6 +22,10 @@ TWO_SOLUTIONS = without(SOLUTION, [(0, 3), (0, 4), (3, 3), (3, 4)])
 # No rule is broken yet, but (0, 8) needs a 9 and its column already has one.
 DEAD_END = "123456780" + "0" * 9 + "000000009" + "0" * 54
 
+# No solution, but no cell runs out of candidates early. A search that looks only
+# at cells, not at where each digit still fits, would run for minutes here.
+SLOW_DEAD_END = "000005080000601043000000000010500000000106000300000005530000061000000004000000000"
+
 # Two 5s in the first row, with empty cells left.
 CONFLICT = "55" + "0" * 79
 
@@ -39,8 +43,8 @@ class TestSolve:
 
     @pytest.mark.parametrize(
         "text",
-        [DEAD_END, CONFLICT, "1" + SOLUTION[1:]],
-        ids=["dead end", "conflict", "full board with a mistake"],
+        [DEAD_END, SLOW_DEAD_END, CONFLICT, "1" + SOLUTION[1:]],
+        ids=["dead end", "slow dead end", "conflict", "full board with a mistake"],
     )
     def test_returns_none_without_a_solution(self, text: str) -> None:
         assert solve(Board.from_string(text)) is None
@@ -74,6 +78,7 @@ class TestCountSolutions:
             pytest.param(SOLUTION, 1, id="already solved"),
             pytest.param(TWO_SOLUTIONS, 2, id="two solutions"),
             pytest.param(DEAD_END, 0, id="dead end"),
+            pytest.param(SLOW_DEAD_END, 0, id="slow dead end"),
             pytest.param(CONFLICT, 0, id="conflict"),
         ],
     )

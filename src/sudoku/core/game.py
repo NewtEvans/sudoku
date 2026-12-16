@@ -35,6 +35,10 @@ class Game:
     def is_won(self) -> bool:
         return is_solved(self._board)
 
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._history) and not self.is_won
+
     def get(self, row: int, col: int) -> int:
         return self._board.get(row, col)
 
@@ -61,7 +65,7 @@ class Game:
 
     def undo(self) -> bool:
         """Take back the last change and select its cell; return whether it did."""
-        if not self._history or self.is_won:
+        if not self.can_undo:
             return False
         cell, old_value = self._history.pop()
         self._board.set(*cell, old_value)

@@ -125,6 +125,20 @@ class TestUndo:
         assert game.get(0, 2) == 0
         assert not game.undo()
 
+    def test_can_undo_only_after_a_change(self, game: Game) -> None:
+        assert not game.can_undo
+        game.select(0, 2)
+        assert not game.can_undo
+        game.enter(4)
+        assert game.can_undo
+        game.undo()
+        assert not game.can_undo
+
+    def test_cannot_undo_a_won_game(self, almost_won: Game) -> None:
+        almost_won.select(0, 2)
+        almost_won.enter(4)
+        assert not almost_won.can_undo
+
 
 class TestWin:
     def test_last_correct_digit_wins(self, almost_won: Game) -> None:

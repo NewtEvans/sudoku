@@ -19,6 +19,7 @@ You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync                      # create .venv and install dependencies
+uv run flet run              # play in a desktop window
 uv run pytest                # run tests
 uv run ruff check .          # lint
 uv run ruff format .         # format code

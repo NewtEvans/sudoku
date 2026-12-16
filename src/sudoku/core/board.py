@@ -43,6 +43,10 @@ class Board:
         givens = frozenset(i for i, value in enumerate(cells) if value != EMPTY)
         return cls(cells, givens)
 
+    def copy(self) -> Board:
+        """Return an independent board with the same values and givens."""
+        return Board(self._cells, self._givens)
+
     def get(self, row: int, col: int) -> int:
         return self._cells[_index(row, col)]
 

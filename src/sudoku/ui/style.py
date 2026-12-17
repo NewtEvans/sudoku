@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from sudoku.core.board import EMPTY, SIZE
 from sudoku.core.game import Game
-from sudoku.core.rules import Cell, peers
+from sudoku.core.rules import BOX, Cell, peers
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,7 @@ class Palette:
     strong_line: str  # Between boxes and around the grid.
     selected: str  # The current cell and the picked button.
     same: str  # Cells with the picked digit.
-    peer: str  # The rows, columns and boxes from _paths().
+    peer: str  # The row, column and box from _paths().
     wrong: str
     wrong_ink: str
 
@@ -73,20 +73,22 @@ def cell_looks(game: Game, palette: Palette) -> dict[Cell, CellLook]:
 def _paths(game: Game) -> frozenset[Cell]:
     """Return the row, column and box of the current cell.
 
-    Without one, return those of every correct picked digit: where it can not go.
+    Without one, return those of a single correct picked digit, the one nearest to
+    the top left box. Those of every copy would cover most of the grid.
     """
     if game.selected is not None:
         return peers(*game.selected)
     if game.picked is None:
         return frozenset()
-    return frozenset().union(
-        *(
-            peers(row, col)
-            for row in range(SIZE)
-            for col in range(SIZE)
-            if game.get(row, col) == game.picked and not game.is_wrong(row, col)
-        )
-    )
+    placed = [
+        (row, col)
+        for row in range(SIZE)
+        for col in range(SIZE)
+        if game.get(row, col) == game.picked and not game.is_wrong(row, col)
+    ]
+    if not placed:
+        return frozenset()
+    return peers(*min(placed, key=lambda cell: (cell[0] // BOX, cell[1] // BOX)))
 
 
 def _cell_look(

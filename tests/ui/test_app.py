@@ -1,0 +1,352 @@
+"""Tests for the screen: real Flet controls on a stand-in page, no window."""
+
+import asyncio
+import threading
+from collections.abc import Callable, Coroutine, Iterator
+from types import SimpleNamespace
+from typing import Any
+
+import flet as ft
+import pytest
+from puzzles import PUZZLE, SOLUTION
+
+from sudoku.core.board import Board
+from sudoku.core.game import Game
+from sudoku.core.generator import Difficulty
+from sudoku.ui import app as app_module
+from sudoku.ui.app import SudokuApp
+from sudoku.ui.style import DARK, LIGHT
+
+ALMOST_SOLVED = SOLUTION[:2] + "0" + SOLUTION[3:]  # (0, 2) needs a 4.
+
+
+class FakePage:
+    """Records what the app does. Background work waits until run_tasks()."""
+
+    def __init__(self) -> None:
+        self.width, self.height = 412.0, 915.0
+        self.platform_brightness = ft.Brightness.LIGHT
+        self.window = SimpleNamespace()
+        self.controls: list[ft.Control] = []
+        self.dialogs: list[ft.AlertDialog] = []
+        self.tasks: list[Callable[[], None]] = []
+        self.media = SimpleNamespace(padding=ft.Padding.all(0))
+        self.update_threads: set[int] = set()
+
+    def add(self, *controls: ft.Control) -> None:
+        self.controls.extend(controls)
+
+    def update(self) -> None:
+        self.update_threads.add(threading.get_ident())
+
+    def run_task(self, handler: Callable[..., Coroutine[Any, Any, None]], *args: Any) -> None:
+        self.tasks.append(lambda: asyncio.run(handler(*args)))
+
+    def run_tasks(self) -> None:
+        while self.tasks:
+            self.tasks.pop(0)()
+
+    def show_dialog(self, dialog: ft.AlertDialog) -> None:
+        self.dialogs.append(dialog)
+
+    def pop_dialog(self) -> None:
+        dialog = self.dialogs.pop()
+        if dialog.on_dismiss:
+            dialog.on_dismiss(None)
+
+
+def walk(control: Any) -> Iterator[ft.Control]:
+    if isinstance(control, ft.Control):
+        yield control
+        for name in ("content", "controls", "actions"):
+            yield from walk(getattr(control, name, None))
+    elif isinstance(control, list):
+        for item in control:
+            yield from walk(item)
+
+
+class Screen:
+    """Finds controls by key and uses them the way a player would."""
+
+    def __init__(self, page: FakePage) -> None:
+        self.page = page
+        self.app = SudokuApp(page)  # type: ignore[arg-type]
+
+    def find(self, key: str) -> Any:
+        places = [*self.page.controls, *self.page.dialogs[-1:]]
+        found = [c for place in places for c in walk(place) if c.key == key]
+        assert len(found) == 1, f"{key}: {len(found)} controls"
+        return found[0]
+
+    def tap(self, key: str) -> None:
+        control = self.find(key)
+        if not control.disabled:
+            control.on_click(None)
+
+    def press(self, key: str, ctrl: bool = False) -> None:
+        event = SimpleNamespace(key=key, ctrl=ctrl, alt=False, meta=False, shift=False)
+        self.page.on_keyboard_event(event)  # type: ignore[attr-defined]
+
+    def text(self, row: int, col: int) -> str:
+        return self.find(f"cell-{row}-{col}").content.value
+
+    def background(self, button: str) -> str:
+        return self.find(button).style.bgcolor
+
+
+@pytest.fixture
+def new_games(monkeypatch: pytest.MonkeyPatch) -> list[Difficulty]:
+    """Replace the random generator with a known puzzle; record the requests."""
+    requested: list[Difficulty] = []
+
+    def new(difficulty: Difficulty) -> Game:
+        requested.append(difficulty)
+        return Game(Board.from_string(PUZZLE))
+
+    monkeypatch.setattr(app_module.Game, "new", new)
+    return requested
+
+
+@pytest.fixture
+def screen(new_games: list[Difficulty]) -> Screen:
+    screen = Screen(FakePage())
+    screen.page.run_tasks()
+    return screen
+
+
+@pytest.fixture
+def almost_solved(monkeypatch: pytest.MonkeyPatch) -> Screen:
+    game = Game(Board.from_string(ALMOST_SOLVED))
+    monkeypatch.setattr(app_module.Game, "new", lambda difficulty: game)
+    screen = Screen(FakePage())
+    screen.page.run_tasks()
+    return screen
+
+
+def test_starts_with_an_easy_game(screen: Screen, new_games: list[Difficulty]) -> None:
+    assert new_games == [Difficulty.EASY]
+    assert screen.text(0, 0) == "5"
+    assert screen.text(0, 2) == ""
+    assert screen.find("status").value == "Easy \u00b7 Mistakes: 0"
+
+
+def test_picked_digit_stays_picked_and_fills_cells(screen: Screen) -> None:
+    screen.tap("digit-4")
+    assert screen.background("digit-4") == LIGHT.selected
+    screen.tap("cell-0-2")
+    screen.tap("cell-1-7")
+    assert screen.text(0, 2) == screen.text(1, 7) == "4"
+    assert screen.background("digit-4") == LIGHT.selected
+
+
+def test_tapping_a_digit_in_the_grid_picks_its_button(screen: Screen) -> None:
+    screen.tap("digit-4")
+    screen.tap("cell-0-0")
+    assert screen.background("digit-5") == LIGHT.selected
+    assert screen.background("digit-4") == LIGHT.cell
+
+
+def test_mistakes_are_counted_and_can_be_erased(screen: Screen) -> None:
+    screen.tap("digit-1")
+    screen.tap("cell-0-2")
+    assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
+    screen.tap("erase")
+    assert screen.background("erase") == LIGHT.selected
+    screen.tap("cell-0-2")
+    assert screen.text(0, 2) == ""
+    assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
+
+
+def test_button_shows_how_many_digits_are_left(screen: Screen) -> None:
+    left = 9 - PUZZLE.count("4")
+    assert screen.find("left-4").value == str(left)
+    screen.tap("digit-4")
+    screen.tap("cell-0-2")
+    assert screen.find("left-4").value == str(left - 1)
+
+
+def test_finished_digit_leaves_a_gap(screen: Screen) -> None:
+    screen.tap("digit-5")
+    assert screen.find("digit-5").opacity == 1
+    for index, digit in enumerate(SOLUTION):
+        if digit == "5":
+            screen.tap("cell-{}-{}".format(*divmod(index, 9)))
+    button = screen.find("digit-5")
+    # Invisible and dead, but still there, so the other buttons do not move.
+    assert button.opacity == 0
+    assert button.disabled
+    assert button.visible
+
+
+class TestKeyboard:
+    @pytest.mark.parametrize("pick", ["4", "Numpad 4"])
+    @pytest.mark.parametrize("place", ["Enter", "Numpad Enter", " "])
+    def test_pick_and_place(self, screen: Screen, pick: str, place: str) -> None:
+        screen.app.game.select(0, 2)
+        screen.press(pick)
+        assert screen.text(0, 2) == ""
+        screen.press(place)
+        assert screen.text(0, 2) == "4"
+
+    @pytest.mark.parametrize("key", ["Backspace", "Delete", "0", "Numpad 0"])
+    def test_pick_the_eraser(self, screen: Screen, key: str) -> None:
+        screen.tap("digit-1")
+        screen.tap("cell-0-2")
+        screen.press(key)
+        assert screen.text(0, 2) == "1"
+        screen.press("Enter")
+        assert screen.text(0, 2) == ""
+
+    def test_arrows_move_and_stop_at_the_edge(self, screen: Screen) -> None:
+        screen.tap("digit-4")
+        screen.app.game.select(0, 1)
+        for key, expected in [
+            ("Arrow Left", (0, 0)),
+            ("Arrow Left", (0, 0)),
+            ("Arrow Up", (0, 0)),
+            ("Arrow Down", (1, 0)),
+            ("Arrow Right", (1, 1)),
+        ]:
+            screen.press(key)
+            assert screen.app.game.selected == expected
+        assert screen.app.game.picked == 4  # Moving over a digit does not pick it.
+
+    def test_first_arrow_selects_the_first_cell(self, screen: Screen) -> None:
+        screen.press("Enter")  # Nothing to tap yet.
+        screen.press("Arrow Down")
+        assert screen.app.game.selected == (0, 0)
+
+    def test_other_keys_and_shortcuts_do_nothing(self, screen: Screen) -> None:
+        for key in ["A", "Z", "F5", "Numpad Add"]:
+            screen.press(key)
+        screen.press("4", ctrl=True)
+        screen.press("Z", ctrl=True)
+        assert screen.app.game.picked is None
+
+
+class TestNewGame:
+    def test_choosing_a_difficulty(self, screen: Screen, new_games: list[Difficulty]) -> None:
+        screen.tap("digit-4")
+        screen.tap("cell-0-2")
+        screen.tap("new-game")
+        screen.tap("choose-hard")
+        screen.page.run_tasks()
+        assert new_games[1:] == [Difficulty.HARD]
+        assert screen.page.dialogs == []
+        assert screen.text(0, 2) == ""
+        assert screen.find("status").value == "Hard \u00b7 Mistakes: 0"
+
+    def test_cancel_keeps_the_game(self, screen: Screen, new_games: list[Difficulty]) -> None:
+        screen.tap("digit-4")
+        screen.tap("cell-0-2")
+        screen.tap("new-game")
+        screen.tap("cancel")
+        assert screen.page.dialogs == []
+        assert new_games == [Difficulty.EASY]
+        assert screen.text(0, 2) == "4"
+
+    def test_keys_do_not_reach_the_game_under_a_dialog(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        screen.press("4")
+        assert screen.app.game.picked is None
+        screen.tap("cancel")
+        screen.press("4")
+        assert screen.app.game.picked == 4
+
+    def test_input_is_ignored_while_generating(
+        self, screen: Screen, new_games: list[Difficulty]
+    ) -> None:
+        screen.tap("new-game")
+        choose = screen.find("choose-medium").on_click
+        choose(None)
+        choose(None)  # A second tap before the dialog is gone.
+        assert len(screen.page.tasks) == 1
+        screen.tap("new-game")
+        assert screen.page.dialogs == []
+        screen.tap("cell-0-2")
+        screen.press("Arrow Down")
+        screen.tap("digit-4")
+        assert screen.app.game.selected is None
+        assert screen.app.game.picked is None
+        screen.page.run_tasks()
+        assert new_games[1:] == [Difficulty.MEDIUM]
+        screen.tap("cell-0-2")
+        assert screen.app.game.selected == (0, 2)
+
+    def test_only_generating_leaves_the_main_thread(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Two threads drawing the same controls could leave the grid half updated.
+        generated_in: list[int] = []
+
+        def new(difficulty: Difficulty) -> Game:
+            generated_in.append(threading.get_ident())
+            return Game(Board.from_string(PUZZLE))
+
+        monkeypatch.setattr(app_module.Game, "new", new)
+        page = FakePage()
+        Screen(page)
+        page.run_tasks()
+        assert generated_in != [threading.get_ident()]
+        assert page.update_threads == {threading.get_ident()}
+
+    def test_dialog_can_scroll_on_a_low_screen(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        assert screen.page.dialogs[0].scrollable
+
+
+class TestWin:
+    def test_last_digit_offers_a_new_game(self, almost_solved: Screen) -> None:
+        almost_solved.tap("digit-4")
+        almost_solved.tap("cell-0-2")
+        [dialog] = almost_solved.page.dialogs
+        assert dialog.title.value == "Solved!"
+        assert almost_solved.find("result").value == "Mistakes: 0"
+        almost_solved.tap("choose-easy")
+        assert len(almost_solved.page.tasks) == 1
+
+    def test_dialog_shows_only_once(self, almost_solved: Screen) -> None:
+        almost_solved.tap("digit-4")
+        almost_solved.tap("cell-0-2")
+        almost_solved.tap("cancel")
+        almost_solved.tap("cell-0-2")
+        assert almost_solved.page.dialogs == []
+
+
+class TestLayout:
+    @pytest.mark.parametrize(
+        ("width", "height"), [(320, 568), (360, 640), (412, 915), (1280, 800), (740, 360)]
+    )
+    def test_grid_fits_the_width(self, screen: Screen, width: int, height: int) -> None:
+        screen.page.width, screen.page.height = width, height
+        screen.page.on_resize(None)  # type: ignore[attr-defined]
+        grid = screen.find("grid")
+        assert 0 < grid.width <= width - 16
+        assert grid.width == grid.height
+        cell = screen.find("cell-0-0")
+        assert cell.width == cell.height == int(cell.width)
+
+    def test_everything_fits_between_the_system_bars(self, screen: Screen) -> None:
+        screen.page.width, screen.page.height = 360, 640
+        screen.page.media.padding = ft.Padding.only(top=24, bottom=48)
+        screen.page.on_media_change(None)  # type: ignore[attr-defined]
+        # Margins, header and gaps around the grid and two rows of buttons.
+        fixed = 2 * 12 + 52 + 2 * 12 + 8
+        used = fixed + screen.find("grid").height + 2 * screen.find("digit-1").height
+        assert used <= 640 - 24 - 48
+
+    def test_side_insets_make_the_grid_narrower(self, screen: Screen) -> None:
+        screen.page.width, screen.page.height = 360, 915
+        screen.page.media.padding = ft.Padding.only(left=40)
+        screen.page.on_media_change(None)  # type: ignore[attr-defined]
+        assert screen.find("grid").width <= 360 - 40 - 2 * 12
+
+    def test_header_and_pad_keep_their_width_on_a_low_screen(self, screen: Screen) -> None:
+        screen.page.width, screen.page.height = 740, 360
+        screen.page.on_resize(None)  # type: ignore[attr-defined]
+        assert screen.find("grid").width < 300
+        assert screen.find("content").width == 300
+
+    def test_follows_the_system_brightness(self, screen: Screen) -> None:
+        assert screen.find("cell-8-0").bgcolor == LIGHT.cell
+        screen.page.platform_brightness = ft.Brightness.DARK
+        screen.page.on_platform_brightness_change(None)  # type: ignore[attr-defined]
+        assert screen.find("cell-8-0").bgcolor == DARK.cell

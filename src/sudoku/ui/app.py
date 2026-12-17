@@ -1,0 +1,389 @@
+"""The game screen: draws a Game and passes input to it. No game rules here."""
+
+import asyncio
+
+import flet as ft
+
+from sudoku.core.board import CELLS, SIZE, Board
+from sudoku.core.game import ERASER, Game
+from sudoku.core.generator import Difficulty
+from sudoku.core.rules import BOX, Cell
+from sudoku.ui.style import DARK, LIGHT, Palette, cell_looks
+
+_MARGIN = 12  # Around the whole screen.
+_GAP = 12  # Between the parts of the screen.
+_HEADER = 52
+_MIN_BUTTON, _MAX_BUTTON = 56, 80  # The number pad.
+_CHOICE = 52  # Buttons in the dialog.
+_PAD_ROWS = 2
+_PAD_GAP = 8
+
+_THIN, _THICK = 1, 3  # Grid lines.
+_LINES = 2 * BOX * _THIN + (BOX + 1) * _THICK
+_MIN_CELL, _MAX_CELL = 24, 56
+_MIN_CONTENT = 300  # What the header and the buttons need when the grid is small.
+
+_DIGITS = range(1, SIZE + 1)
+_ARROWS = {
+    "Arrow Up": (-1, 0),
+    "Arrow Down": (1, 0),
+    "Arrow Left": (0, -1),
+    "Arrow Right": (0, 1),
+}
+
+
+def main(page: ft.Page) -> None:
+    page.title = "Sudoku"
+    page.window.width, page.window.height = 440, 820
+    page.window.min_width, page.window.min_height = 340, 600
+    SudokuApp(page)
+
+
+def run() -> None:
+    ft.run(main)
+
+
+class SudokuApp:
+    def __init__(self, page: ft.Page) -> None:
+        self.page = page
+        self.game = Game(Board.from_string("0" * CELLS))  # Shown until the first puzzle.
+        self._difficulty = Difficulty.EASY
+        self._busy = False  # Generating a puzzle: input is ignored.
+        self._dialog: ft.AlertDialog | None = None
+
+        self._build()
+        page.on_resize = lambda _: self._refresh()
+        page.on_media_change = lambda _: self._refresh()
+        page.on_platform_brightness_change = lambda _: self._refresh()
+        page.on_keyboard_event = self._on_key
+        self._start(Difficulty.EASY)
+
+    # Building the controls. Colors and sizes are set in _refresh().
+
+    def _build(self) -> None:
+        self._title = ft.Text("Sudoku", size=24, weight=ft.FontWeight.BOLD)
+        self._status = ft.Text(
+            key="status", size=14, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
+        )
+        self._new_game = ft.OutlinedButton(
+            "New game",
+            key="new-game",
+            width=104,
+            height=44,
+            on_click=lambda _: self._ask("New game"),
+        )
+        self._header = ft.Row(
+            [
+                ft.Column(
+                    [self._title, self._status],
+                    spacing=0,
+                    expand=True,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                ),
+                self._new_game,
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            height=_HEADER,
+        )
+
+        self._cells = {(r, c): self._build_cell(r, c) for r in range(SIZE) for c in range(SIZE)}
+        self._boxes = [
+            self._build_box(r, c) for r in range(0, SIZE, BOX) for c in range(0, SIZE, BOX)
+        ]
+        self._grid = ft.Container(
+            key="grid",
+            padding=_THICK,
+            content=ft.Column(
+                [
+                    ft.Row(self._boxes[i : i + BOX], spacing=_THICK)
+                    for i in range(0, len(self._boxes), BOX)
+                ],
+                spacing=_THICK,
+            ),
+        )
+
+        self._left = {digit: ft.Text(key=f"left-{digit}", size=12) for digit in _DIGITS}
+        self._digit_buttons = {digit: self._build_digit(digit) for digit in _DIGITS}
+        self._erase_button = ft.OutlinedButton(
+            "Erase", key="erase", expand=True, on_click=lambda _: self._pick(ERASER)
+        )
+        digits = list(self._digit_buttons.values())
+        pad = ft.Column(
+            [
+                ft.Row(digits[:5], spacing=_PAD_GAP),
+                ft.Row([*digits[5:], self._erase_button], spacing=_PAD_GAP),
+            ],
+            spacing=_PAD_GAP,
+        )
+
+        self._content = ft.Column(
+            [self._header, self._grid, pad],
+            key="content",
+            spacing=_GAP,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        self.page.padding = 0
+        self.page.add(
+            ft.SafeArea(
+                expand=True,
+                content=ft.Column(
+                    [
+                        ft.Container(
+                            self._content, padding=_MARGIN, alignment=ft.Alignment.TOP_CENTER
+                        )
+                    ],
+                    expand=True,
+                    scroll=ft.ScrollMode.AUTO,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
+            )
+        )
+
+    def _build_cell(self, row: int, col: int) -> ft.Container:
+        return ft.Container(
+            key=f"cell-{row}-{col}",
+            content=ft.Text(),
+            alignment=ft.Alignment.CENTER,
+            on_click=lambda _: self._tap(row, col),
+        )
+
+    def _build_digit(self, digit: int) -> ft.OutlinedButton:
+        return ft.OutlinedButton(
+            ft.Column(
+                [
+                    ft.Text(str(digit), size=24, style=ft.TextStyle(height=1.1)),
+                    self._left[digit],
+                ],
+                spacing=0,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            key=f"digit-{digit}",
+            expand=True,
+            on_click=lambda _: self._pick(digit),
+        )
+
+    def _build_box(self, top: int, left: int) -> ft.Container:
+        return ft.Container(
+            ft.Column(
+                [
+                    ft.Row(
+                        [self._cells[row, col] for col in range(left, left + BOX)], spacing=_THIN
+                    )
+                    for row in range(top, top + BOX)
+                ],
+                spacing=_THIN,
+            )
+        )
+
+    # Drawing.
+
+    def _refresh(self) -> None:
+        """Bring every control in line with the game, the window and the theme."""
+        palette = self._palette()
+        content_width, cell_size, button_height = self._sizes()
+
+        for cell, look in cell_looks(self.game, palette).items():
+            container = self._cells[cell]
+            container.width = container.height = cell_size
+            container.bgcolor = look.background
+            container.content.value = look.text
+            container.content.style = ft.TextStyle(
+                size=round(cell_size * 0.58),
+                height=1,
+                color=look.color,
+                weight=ft.FontWeight.BOLD if look.bold else ft.FontWeight.NORMAL,
+                decoration=ft.TextDecoration.UNDERLINE if look.underline else None,
+                decoration_color=look.color,
+            )
+        for box in self._boxes:
+            box.bgcolor = palette.line
+        self._grid.bgcolor = palette.strong_line
+        self._grid.width = self._grid.height = SIZE * cell_size + _LINES
+        self._content.width = content_width
+
+        self.page.bgcolor = palette.page
+        self._title.color = self._status.color = palette.ink
+        self._status.value = (
+            "Generating..."
+            if self._busy
+            else f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
+        )
+        self._new_game.style = _button_style(palette)
+        self._new_game.disabled = self._busy
+
+        for value, button in [*self._digit_buttons.items(), (ERASER, self._erase_button)]:
+            button.style = _button_style(palette, picked=value == self.game.picked)
+            button.height = button_height
+            button.disabled = self._busy
+        for digit, button in self._digit_buttons.items():
+            left = self.game.remaining(digit)
+            self._left[digit].value = str(left)
+            # A finished digit disappears but keeps its place in the row.
+            button.opacity = 1 if left else 0
+            button.disabled = self._busy or not left
+        self.page.update()
+
+    def _palette(self) -> Palette:
+        return DARK if self.page.platform_brightness == ft.Brightness.DARK else LIGHT
+
+    def _sizes(self) -> tuple[int, int, int]:
+        """Return the content width, cell size and button height that fit the window."""
+        bars = self.page.media.padding  # Status bar, navigation bar and notch.
+        width = int((self.page.width or 0) - bars.left - bars.right) - 2 * _MARGIN
+        height = int((self.page.height or 0) - bars.top - bars.bottom) - 2 * _MARGIN
+        # What is left for the cells and the number pad.
+        free = height - _HEADER - 2 * _GAP - (_PAD_ROWS - 1) * _PAD_GAP - _LINES
+        cell = min(width - _LINES, free - _PAD_ROWS * _MIN_BUTTON) // SIZE
+        cell = max(_MIN_CELL, min(_MAX_CELL, cell))
+        button = max(_MIN_BUTTON, min(_MAX_BUTTON, (free - SIZE * cell) // _PAD_ROWS))
+        content = max(SIZE * cell + _LINES, min(width, _MIN_CONTENT))
+        return content, cell, button
+
+    # Input.
+
+    def _tap(self, row: int, col: int) -> None:
+        if self._busy or self.game.is_won:
+            return
+        self.game.tap(row, col)
+        self._refresh()
+        if self.game.is_won:
+            self._ask("Solved!")
+
+    def _pick(self, value: int) -> None:
+        if self._busy:
+            return
+        if value == ERASER:
+            self.game.pick_eraser()
+        else:
+            self.game.pick(value)
+        self._refresh()
+
+    def _move(self, rows: int, cols: int) -> None:
+        if not self._busy:
+            self.game.select(*self._neighbor(rows, cols))
+            self._refresh()
+
+    def _on_key(self, event: ft.KeyboardEvent) -> None:
+        if self._dialog is not None or event.ctrl or event.meta or event.alt:
+            return
+        key = event.key.removeprefix("Numpad ")
+        if key in _ARROWS:
+            self._move(*_ARROWS[key])
+        elif key in ("Enter", " "):
+            if self.game.selected is not None:
+                self._tap(*self.game.selected)
+        elif key in ("0", "Backspace", "Delete"):
+            self._pick(ERASER)
+        elif len(key) == 1 and key in "123456789":
+            self._pick(int(key))
+
+    def _neighbor(self, rows: int, cols: int) -> Cell:
+        if self.game.selected is None:
+            return 0, 0
+        row, col = self.game.selected
+        return min(max(row + rows, 0), SIZE - 1), min(max(col + cols, 0), SIZE - 1)
+
+    # Starting a new game.
+
+    def _ask(self, title: str) -> None:
+        """Ask for a difficulty. Cancelling keeps the current game."""
+        if self._busy or self._dialog is not None:
+            return
+        palette = self._palette()
+        choices = [
+            ft.OutlinedButton(
+                _name(difficulty),
+                key=f"choose-{difficulty.name.lower()}",
+                height=_CHOICE,
+                style=_button_style(palette),
+                on_click=lambda _, difficulty=difficulty: self._choose(difficulty),
+            )
+            for difficulty in Difficulty
+        ]
+        cancel = ft.TextButton(
+            "Close" if self.game.is_won else "Cancel",
+            key="cancel",
+            height=44,
+            style=ft.ButtonStyle(color=palette.ink),
+            on_click=lambda _: self._close_dialog(),
+        )
+        dialog = ft.AlertDialog(
+            title=ft.Text(title, size=22, weight=ft.FontWeight.BOLD, color=palette.ink),
+            content=ft.Column(
+                [
+                    *(
+                        [ft.Text(_mistakes(self.game), key="result", size=15, color=palette.ink)]
+                        if self.game.is_won
+                        else []
+                    ),
+                    ft.Text("Choose the next puzzle:", size=15, color=palette.ink),
+                    *choices,
+                    cancel,
+                ],
+                width=240,
+                tight=True,
+                spacing=_PAD_GAP,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            content_padding=ft.Padding.only(left=24, top=12, right=24, bottom=12),
+            actions_padding=0,
+            scrollable=True,
+            bgcolor=palette.page,
+            shape=ft.RoundedRectangleBorder(radius=12),
+            on_dismiss=lambda _: self._forget_dialog(dialog),
+        )
+        self._dialog = dialog
+        self.page.show_dialog(dialog)
+
+    def _choose(self, difficulty: Difficulty) -> None:
+        if self._dialog is not None:
+            self._close_dialog()
+            self._start(difficulty)
+
+    def _close_dialog(self) -> None:
+        if self._dialog is not None:
+            self._dialog = None
+            self.page.pop_dialog()
+
+    def _forget_dialog(self, dialog: ft.AlertDialog) -> None:
+        # Flet reports a closed dialog late, when another one may be open already.
+        if self._dialog is dialog:
+            self._dialog = None
+
+    def _start(self, difficulty: Difficulty) -> None:
+        self._busy = True
+        self._refresh()
+        self.page.run_task(self._generate, difficulty)
+
+    async def _generate(self, difficulty: Difficulty) -> None:
+        try:
+            # This takes a while on a phone, so it runs in a thread. Everything else
+            # stays on the event loop: two threads must not redraw at the same time.
+            self.game = await asyncio.to_thread(Game.new, difficulty)
+            self._difficulty = difficulty
+        finally:
+            self._busy = False
+            self._refresh()
+
+
+def _name(difficulty: Difficulty) -> str:
+    return difficulty.name.capitalize()
+
+
+def _mistakes(game: Game) -> str:
+    return f"Mistakes: {game.mistakes}"
+
+
+def _button_style(palette: Palette, picked: bool = False) -> ft.ButtonStyle:
+    return ft.ButtonStyle(
+        color={
+            ft.ControlState.DEFAULT: palette.ink,
+            ft.ControlState.DISABLED: ft.Colors.with_opacity(0.4, palette.ink),
+        },
+        bgcolor=palette.selected if picked else palette.cell,
+        side=ft.BorderSide(1, palette.line),
+        shape=ft.RoundedRectangleBorder(radius=8),
+        padding=ft.Padding.symmetric(horizontal=4),
+        text_style=ft.TextStyle(size=15, weight=ft.FontWeight.W_600),
+    )

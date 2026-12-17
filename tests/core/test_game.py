@@ -6,8 +6,11 @@ import pytest
 from puzzles import PUZZLE, SOLUTION
 
 from sudoku.core.board import Board
-from sudoku.core.game import Game
+from sudoku.core.game import ERASER, Game
 from sudoku.core.generator import Difficulty, generate
+
+# In PUZZLE, (0, 2) is empty and needs a 4. A 1 there breaks no rule yet, but it is wrong.
+CELL, RIGHT, WRONG = (0, 2), 4, 1
 
 
 @pytest.fixture
@@ -24,19 +27,20 @@ def almost_won() -> Game:
 class TestNewGame:
     def test_starts_with_the_puzzle(self, game: Game) -> None:
         assert game.get(0, 0) == 5
-        assert game.get(0, 2) == 0
+        assert game.get(*CELL) == 0
         assert game.is_given(0, 0)
-        assert not game.is_given(0, 2)
+        assert not game.is_given(*CELL)
         assert game.selected is None
-        assert game.conflicts == frozenset()
+        assert game.picked is None
+        assert game.mistakes == 0
         assert not game.is_won
 
     def test_plays_on_its_own_copy(self) -> None:
         board = Board.from_string(PUZZLE)
         game = Game(board)
-        game.select(0, 2)
-        game.enter(4)
-        assert board.get(0, 2) == 0
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        assert board.get(*CELL) == 0
 
     def test_new_generates_a_puzzle(self) -> None:
         game = Game.new(Difficulty.EASY, Random(1))
@@ -44,114 +48,182 @@ class TestNewGame:
         cells = [game.get(row, col) for row in range(9) for col in range(9)]
         assert "".join(map(str, cells)) == expected
 
+    def test_rejects_a_puzzle_without_a_solution(self) -> None:
+        with pytest.raises(ValueError, match="solution"):
+            Game(Board.from_string("55" + "0" * 79))
+
 
 class TestSelect:
-    @pytest.mark.parametrize("cell", [(0, 0), (0, 2)], ids=["given", "empty"])
-    def test_selects_any_cell(self, game: Game, cell: tuple[int, int]) -> None:
-        game.select(*cell)
-        assert game.selected == cell
+    def test_selects_a_cell_without_playing(self, game: Game) -> None:
+        game.pick(RIGHT)
+        game.select(*CELL)
+        assert game.selected == CELL
+        assert game.get(*CELL) == 0
 
+    @pytest.mark.parametrize("action", ["select", "tap"])
     @pytest.mark.parametrize(("row", "col"), [(-1, 0), (9, 0), (0, -1), (0, 9)])
-    def test_rejects_out_of_range(self, game: Game, row: int, col: int) -> None:
+    def test_rejects_out_of_range(self, game: Game, action: str, row: int, col: int) -> None:
         game.select(4, 4)
         with pytest.raises(ValueError, match="row|col"):
-            game.select(row, col)
+            getattr(game, action)(row, col)
         assert game.selected == (4, 4)
 
 
-class TestEnterAndErase:
-    def test_enter_fills_the_selected_cell(self, game: Game) -> None:
-        game.select(0, 2)
-        assert game.enter(4)
-        assert game.get(0, 2) == 4
+class TestPick:
+    def test_picked_digit_fills_several_cells(self, game: Game) -> None:
+        game.pick(4)
+        for cell in [(0, 2), (1, 7), (2, 5)]:
+            game.tap(*cell)
+            assert game.get(*cell) == 4
+            assert game.selected == cell
+        assert game.picked == 4
 
-    def test_enter_overwrites_and_erase_clears(self, game: Game) -> None:
-        game.select(0, 2)
-        game.enter(4)
-        assert game.enter(1)
-        assert game.get(0, 2) == 1
-        assert game.erase()
-        assert game.get(0, 2) == 0
+    def test_tap_without_a_pick_only_selects(self, game: Game) -> None:
+        game.tap(*CELL)
+        assert game.selected == CELL
+        assert game.get(*CELL) == 0
 
-    def test_nothing_selected_changes_nothing(self, game: Game) -> None:
-        assert not game.enter(4)
-        assert not game.erase()
-
-    def test_given_cannot_be_changed(self, game: Game) -> None:
-        game.select(0, 0)
-        assert not game.enter(4)
-        assert not game.erase()
+    def test_tapping_a_given_picks_its_digit(self, game: Game) -> None:
+        game.pick(4)
+        game.tap(0, 0)
+        assert game.picked == 5
         assert game.get(0, 0) == 5
 
+    def test_tapping_a_correct_digit_picks_it_and_keeps_it(self, game: Game) -> None:
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        game.pick(WRONG)
+        game.tap(*CELL)
+        assert game.picked == RIGHT
+        assert game.get(*CELL) == RIGHT
+        assert game.mistakes == 0
+
     @pytest.mark.parametrize("digit", [-1, 0, 10])
-    def test_enter_rejects_an_invalid_digit(self, game: Game, digit: int) -> None:
-        # Invalid even with nothing selected: it is a bug in the caller.
+    def test_rejects_an_invalid_digit(self, game: Game, digit: int) -> None:
         with pytest.raises(ValueError, match="digit"):
-            game.enter(digit)
-
-    def test_wrong_digit_is_accepted_and_reported(self, game: Game) -> None:
-        game.select(0, 2)
-        assert game.enter(5)
-        assert game.conflicts == {(0, 0), (0, 2)}
+            game.pick(digit)
 
 
-class TestUndo:
-    def test_nothing_to_undo(self, game: Game) -> None:
-        assert not game.undo()
+class TestMistakes:
+    def test_wrong_digit_counts_even_without_a_visible_conflict(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        assert game.get(*CELL) == WRONG
+        assert game.is_wrong(*CELL)
+        assert game.mistakes == 1
 
-    def test_takes_back_changes_one_by_one(self, game: Game) -> None:
-        game.select(0, 2)
-        game.enter(4)
-        game.enter(1)
-        game.erase()
-        seen = []
-        while game.undo():
-            seen.append(game.get(0, 2))
-        assert seen == [1, 4, 0]
+    def test_right_empty_and_given_cells_are_not_wrong(self, game: Game) -> None:
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        assert not game.is_wrong(*CELL)
+        assert not game.is_wrong(0, 3)
+        assert not game.is_wrong(0, 0)
 
-    def test_selects_the_changed_cell(self, game: Game) -> None:
-        game.select(0, 2)
-        game.enter(4)
-        game.select(8, 0)
-        game.undo()
-        assert game.selected == (0, 2)
+    def test_fixing_a_mistake_keeps_the_count(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        assert game.get(*CELL) == RIGHT
+        assert game.mistakes == 1
 
-    def test_skips_actions_that_changed_nothing(self, game: Game) -> None:
-        game.select(0, 2)
-        assert not game.erase()
-        assert game.enter(4)
-        assert not game.enter(4)
-        assert game.undo()
-        assert game.get(0, 2) == 0
-        assert not game.undo()
+    def test_the_same_mistake_counts_once(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.tap(*CELL)
+        game.pick_eraser()
+        game.tap(*CELL)
+        game.pick(WRONG)
+        game.tap(*CELL)
+        assert game.mistakes == 1
+
+    def test_another_wrong_digit_or_cell_counts_again(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.tap(0, 5)
+        game.pick(2)
+        game.tap(*CELL)
+        assert game.mistakes == 3
+
+
+class TestEraser:
+    def test_erases_a_mistake(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.pick_eraser()
+        assert game.picked == ERASER
+        game.tap(*CELL)
+        assert game.get(*CELL) == 0
+        assert game.mistakes == 1
+        assert game.picked == ERASER
+
+    def test_empty_cell_stays_empty(self, game: Game) -> None:
+        game.pick_eraser()
+        game.tap(*CELL)
+        assert game.get(*CELL) == 0
+        assert game.selected == CELL
+
+    def test_correct_digit_is_picked_not_erased(self, game: Game) -> None:
+        game.pick_eraser()
+        game.tap(0, 0)
+        assert game.get(0, 0) == 5
+        assert game.picked == 5
+
+
+class TestRemaining:
+    def test_counts_only_correct_digits(self, game: Game) -> None:
+        assert game.remaining(1) == 9 - PUZZLE.count("1")
+        before = game.remaining(WRONG)
+        game.pick(WRONG)
+        game.tap(*CELL)
+        assert game.remaining(WRONG) == before
+        before = game.remaining(RIGHT)
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        assert game.remaining(RIGHT) == before - 1
+
+    def test_finished_digit_can_be_shown_but_not_placed(self, game: Game) -> None:
+        game.pick(5)
+        for index, digit in enumerate(SOLUTION):
+            if digit == "5":
+                game.tap(*divmod(index, 9))
+        assert game.remaining(5) == 0
+        game.tap(*CELL)
+        assert game.get(*CELL) == 0
+        assert game.mistakes == 0
+        game.pick(4)
+        game.tap(0, 0)
+        assert game.picked == 5
 
 
 class TestWin:
     def test_last_correct_digit_wins(self, almost_won: Game) -> None:
-        almost_won.select(0, 2)
-        almost_won.enter(4)
+        almost_won.pick(RIGHT)
+        almost_won.tap(*CELL)
         assert almost_won.is_won
 
-    def test_full_board_with_a_mistake_is_not_won(self, almost_won: Game) -> None:
-        almost_won.select(0, 2)
-        almost_won.enter(5)
-        assert not almost_won.is_won
-        assert almost_won.enter(4)
-        assert almost_won.is_won
-
-    def test_won_game_no_longer_changes(self, almost_won: Game) -> None:
-        almost_won.select(0, 2)
-        almost_won.enter(4)
-        assert not almost_won.enter(5)
-        assert not almost_won.erase()
-        assert not almost_won.undo()
-        assert almost_won.is_won
+    def test_full_board_with_a_mistake_is_not_won(self) -> None:
+        # (0, 2) needs a 4 and (0, 3) a 6; both digits are still available.
+        game = Game(Board.from_string(SOLUTION[:2] + "00" + SOLUTION[4:]))
+        game.pick(6)
+        game.tap(0, 2)
+        game.pick(4)
+        game.tap(0, 3)
+        assert not game.is_won
+        game.tap(0, 2)
+        game.pick(6)
+        game.tap(0, 3)
+        assert game.is_won
+        assert game.mistakes == 2
 
     def test_whole_game_from_start_to_win(self, game: Game) -> None:
-        for index, digit in enumerate(SOLUTION):
-            row, col = divmod(index, 9)
-            if not game.is_given(row, col):
-                assert not game.is_won
-                game.select(row, col)
-                assert game.enter(int(digit))
+        for digit in range(1, 10):
+            game.pick(digit)
+            for index, solution in enumerate(SOLUTION):
+                cell = divmod(index, 9)
+                if solution == str(digit) and not game.is_given(*cell):
+                    assert not game.is_won
+                    game.tap(*cell)
+            assert game.remaining(digit) == 0
         assert game.is_won
+        assert game.mistakes == 0

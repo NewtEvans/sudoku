@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from sudoku!")
+"""Sudoku game. Keep this file free of imports, so the core never loads the UI."""

@@ -6,16 +6,25 @@ from random import Random
 
 from sudoku.core.board import EMPTY, SIZE, Board
 from sudoku.core.generator import Difficulty, generate
-from sudoku.core.rules import Cell, find_conflicts, is_solved
+from sudoku.core.rules import Cell, is_solved
+from sudoku.core.solver import solve
+
+ERASER = EMPTY  # The value of Game.picked while the eraser is picked.
 
 
 class Game:
-    """A puzzle being played: the selected cell, the player's digits and undo."""
+    """A puzzle being played digit first: pick a digit, then tap the cells it goes to."""
 
     def __init__(self, board: Board) -> None:
+        """Start with a puzzle that has one solution, the one the player must find."""
+        solution = solve(board)
+        if solution is None:
+            raise ValueError("the puzzle has no solution")
         self._board = board.copy()
+        self._solution = solution
         self._selected: Cell | None = None
-        self._history: list[tuple[Cell, int]] = []  # Changed cell and its old value.
+        self._picked: int | None = None
+        self._mistakes: set[tuple[Cell, int]] = set()
 
     @classmethod
     def new(cls, difficulty: Difficulty, rng: Random | None = None) -> Game:
@@ -24,12 +33,18 @@ class Game:
 
     @property
     def selected(self) -> Cell | None:
+        """The current cell: the last one tapped or moved to."""
         return self._selected
 
     @property
-    def conflicts(self) -> frozenset[Cell]:
-        """All cells that break a rule, givens included."""
-        return find_conflicts(self._board)
+    def picked(self) -> int | None:
+        """The digit to place next, ERASER, or None at the start."""
+        return self._picked
+
+    @property
+    def mistakes(self) -> int:
+        """How many wrong digits were placed. The same one in the same cell counts once."""
+        return len(self._mistakes)
 
     @property
     def is_won(self) -> bool:
@@ -41,39 +56,44 @@ class Game:
     def is_given(self, row: int, col: int) -> bool:
         return self._board.is_given(row, col)
 
+    def is_wrong(self, row: int, col: int) -> bool:
+        """Tell whether the cell holds a digit that is not in the solution."""
+        return self._board.get(row, col) not in (EMPTY, self._solution.get(row, col))
+
+    def remaining(self, digit: int) -> int:
+        """Count the cells that still need this digit. Wrongly placed ones do not help."""
+        return sum(
+            self._solution.get(row, col) == digit != self._board.get(row, col)
+            for row in range(SIZE)
+            for col in range(SIZE)
+        )
+
+    def pick(self, digit: int) -> None:
+        """Pick a digit 1-9. It stays picked until another one is."""
+        if not 1 <= digit <= SIZE:
+            raise ValueError(f"digit must be 1-{SIZE}, got {digit}")
+        self._picked = digit
+
+    def pick_eraser(self) -> None:
+        self._picked = ERASER
+
     def select(self, row: int, col: int) -> None:
-        """Select a cell. Givens can be selected too, but not changed."""
+        """Move to a cell without changing it."""
         self._board.get(row, col)  # Raises for a cell outside the board.
         self._selected = (row, col)
 
-    def enter(self, digit: int) -> bool:
-        """Write a digit 1-9 into the selected cell; return whether it changed.
+    def tap(self, row: int, col: int) -> None:
+        """Use the picked digit or eraser on a cell.
 
-        A digit that breaks a rule is accepted and shows up in conflicts.
+        A correct digit is locked: tapping it picks that digit instead.
         """
-        if not 1 <= digit <= SIZE:
-            raise ValueError(f"digit must be 1-{SIZE}, got {digit}")
-        return self._change_selected(digit)
-
-    def erase(self) -> bool:
-        """Clear the selected cell; return whether it changed."""
-        return self._change_selected(EMPTY)
-
-    def undo(self) -> bool:
-        """Take back the last change and select its cell; return whether it did."""
-        if not self._history or self.is_won:
-            return False
-        cell, old_value = self._history.pop()
-        self._board.set(*cell, old_value)
-        self._selected = cell
-        return True
-
-    def _change_selected(self, value: int) -> bool:
-        if self._selected is None or self.is_won or self._board.is_given(*self._selected):
-            return False
-        old_value = self._board.get(*self._selected)
-        if value == old_value:
-            return False
-        self._board.set(*self._selected, value)
-        self._history.append((self._selected, old_value))
-        return True
+        self.select(row, col)
+        value = self._board.get(row, col)
+        if value != EMPTY and not self.is_wrong(row, col):
+            self._picked = value
+        elif self._picked == ERASER:
+            self._board.set(row, col, EMPTY)
+        elif self._picked is not None and self.remaining(self._picked) > 0:
+            self._board.set(row, col, self._picked)
+            if self.is_wrong(row, col):
+                self._mistakes.add(((row, col), self._picked))

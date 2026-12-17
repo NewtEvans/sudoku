@@ -1,4 +1,4 @@
-"""Puzzle strings shared by the core tests."""
+"""Puzzle strings shared by the tests."""
 
 # A well-known puzzle: digits are givens, "0" marks an empty cell.
 PUZZLE = "".join(

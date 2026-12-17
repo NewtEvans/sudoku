@@ -39,6 +39,8 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Lets every test import the shared tests/puzzles.py.
+pythonpath = ["tests"]
 
 [tool.ruff.lint.isort]
 # Treat our package as first-party even before a module exists (e.g. tests written first).

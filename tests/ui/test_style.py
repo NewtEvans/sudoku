@@ -6,7 +6,7 @@ import pytest
 
 from sudoku.core.board import Board
 from sudoku.core.game import Game
-from sudoku.ui.style import DARK, LIGHT, CellLook, Palette, cell_look
+from sudoku.ui.style import DARK, LIGHT, CellLook, Palette, cell_looks
 
 # Givens: 5 at (0, 0), 7 at (0, 8) and 5 at (4, 4).
 PUZZLE = "500000007" + "0" * 27 + "000050000" + "0" * 36
@@ -18,7 +18,7 @@ def game() -> Game:
 
 
 def look(game: Game, row: int, col: int) -> CellLook:
-    return cell_look(game, row, col, LIGHT)
+    return cell_looks(game, LIGHT)[row, col]
 
 
 def test_given_is_bold_ink_and_player_digit_is_pen(game: Game) -> None:

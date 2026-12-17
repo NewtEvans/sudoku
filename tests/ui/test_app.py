@@ -1,6 +1,8 @@
 """Tests for the screen: real Flet controls on a stand-in page, no window."""
 
-from collections.abc import Callable, Iterator
+import asyncio
+import threading
+from collections.abc import Callable, Coroutine, Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,7 +21,7 @@ ALMOST_SOLVED = SOLUTION[:2] + "0" + SOLUTION[3:]  # (0, 2) needs a 4.
 
 
 class FakePage:
-    """Records what the app does. Threads wait until run_threads()."""
+    """Records what the app does. Background work waits until run_tasks()."""
 
     def __init__(self) -> None:
         self.width, self.height = 412.0, 915.0
@@ -27,20 +29,22 @@ class FakePage:
         self.window = SimpleNamespace()
         self.controls: list[ft.Control] = []
         self.dialogs: list[ft.AlertDialog] = []
-        self.threads: list[Callable[[], None]] = []
+        self.tasks: list[Callable[[], None]] = []
+        self.media = SimpleNamespace(padding=ft.Padding.all(0))
+        self.update_threads: set[int] = set()
 
     def add(self, *controls: ft.Control) -> None:
         self.controls.extend(controls)
 
     def update(self) -> None:
-        pass
+        self.update_threads.add(threading.get_ident())
 
-    def run_thread(self, handler: Callable[..., None], *args: Any) -> None:
-        self.threads.append(lambda: handler(*args))
+    def run_task(self, handler: Callable[..., Coroutine[Any, Any, None]], *args: Any) -> None:
+        self.tasks.append(lambda: asyncio.run(handler(*args)))
 
-    def run_threads(self) -> None:
-        while self.threads:
-            self.threads.pop(0)()
+    def run_tasks(self) -> None:
+        while self.tasks:
+            self.tasks.pop(0)()
 
     def show_dialog(self, dialog: ft.AlertDialog) -> None:
         self.dialogs.append(dialog)
@@ -103,7 +107,7 @@ def new_games(monkeypatch: pytest.MonkeyPatch) -> list[Difficulty]:
 @pytest.fixture
 def screen(new_games: list[Difficulty]) -> Screen:
     screen = Screen(FakePage())
-    screen.page.run_threads()
+    screen.page.run_tasks()
     return screen
 
 
@@ -112,7 +116,7 @@ def almost_solved(monkeypatch: pytest.MonkeyPatch) -> Screen:
     game = Game(Board.from_string(ALMOST_SOLVED))
     monkeypatch.setattr(app_module.Game, "new", lambda difficulty: game)
     screen = Screen(FakePage())
-    screen.page.run_threads()
+    screen.page.run_tasks()
     return screen
 
 
@@ -196,7 +200,7 @@ class TestNewGame:
         screen.tap("digit-4")
         screen.tap("new-game")
         screen.tap("choose-hard")
-        screen.page.run_threads()
+        screen.page.run_tasks()
         assert new_games[1:] == [Difficulty.HARD]
         assert screen.page.dialogs == []
         assert screen.text(0, 2) == ""
@@ -227,17 +231,36 @@ class TestNewGame:
         choose = screen.find("choose-medium").on_click
         choose(None)
         choose(None)  # A second tap before the dialog is gone.
-        assert len(screen.page.threads) == 1
+        assert len(screen.page.tasks) == 1
         screen.tap("new-game")
         assert screen.page.dialogs == []
         screen.tap("cell-0-2")
         screen.press("Arrow Down")
         screen.tap("digit-4")
         assert screen.app.game.selected is None
-        screen.page.run_threads()
+        screen.page.run_tasks()
         assert new_games[1:] == [Difficulty.MEDIUM]
         screen.tap("cell-0-2")
         assert screen.app.game.selected == (0, 2)
+
+    def test_only_generating_leaves_the_main_thread(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Two threads drawing the same controls could leave the grid half updated.
+        generated_in: list[int] = []
+
+        def new(difficulty: Difficulty) -> Game:
+            generated_in.append(threading.get_ident())
+            return Game(Board.from_string(PUZZLE))
+
+        monkeypatch.setattr(app_module.Game, "new", new)
+        page = FakePage()
+        Screen(page)
+        page.run_tasks()
+        assert generated_in != [threading.get_ident()]
+        assert page.update_threads == {threading.get_ident()}
+
+    def test_dialog_can_scroll_on_a_low_screen(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        assert screen.page.dialogs[0].scrollable
 
 
 class TestWin:
@@ -250,7 +273,7 @@ class TestWin:
         assert dialog.title.value == "Solved!"
         assert almost_solved.find("undo").disabled
         almost_solved.tap("choose-easy")
-        assert len(almost_solved.page.threads) == 1
+        assert len(almost_solved.page.tasks) == 1
 
     def test_dialog_shows_only_once(self, almost_solved: Screen) -> None:
         almost_solved.tap("cell-0-2")
@@ -272,6 +295,27 @@ class TestLayout:
         assert grid.width == grid.height
         cell = screen.find("cell-0-0")
         assert cell.width == cell.height == int(cell.width)
+
+    def test_everything_fits_between_the_system_bars(self, screen: Screen) -> None:
+        screen.page.width, screen.page.height = 360, 640
+        screen.page.media.padding = ft.Padding.only(top=24, bottom=48)
+        screen.page.on_media_change(None)  # type: ignore[attr-defined]
+        # Margins, header and gaps around the grid and three rows of buttons.
+        fixed = 2 * 12 + 48 + 2 * 12 + 2 * 8
+        used = fixed + screen.find("grid").height + 3 * screen.find("undo").height
+        assert used <= 640 - 24 - 48
+
+    def test_side_insets_make_the_grid_narrower(self, screen: Screen) -> None:
+        screen.page.width, screen.page.height = 360, 915
+        screen.page.media.padding = ft.Padding.only(left=40)
+        screen.page.on_media_change(None)  # type: ignore[attr-defined]
+        assert screen.find("grid").width <= 360 - 40 - 2 * 12
+
+    def test_header_and_pad_keep_their_width_on_a_low_screen(self, screen: Screen) -> None:
+        screen.page.width, screen.page.height = 740, 360
+        screen.page.on_resize(None)  # type: ignore[attr-defined]
+        assert screen.find("grid").width < 300
+        assert screen.find("content").width == 300
 
     def test_follows_the_system_brightness(self, screen: Screen) -> None:
         assert screen.find("cell-8-0").bgcolor == LIGHT.cell

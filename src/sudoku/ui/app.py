@@ -1,5 +1,7 @@
 """The game screen: draws a Game and passes input to it. No game rules here."""
 
+import asyncio
+
 import flet as ft
 
 from sudoku.core.board import CELLS, SIZE, Board
@@ -17,6 +19,7 @@ _PAD_GAP = 8
 _THIN, _THICK = 1, 3  # Grid lines.
 _LINES = 2 * BOX * _THIN + (BOX + 1) * _THICK
 _MIN_CELL, _MAX_CELL = 24, 56
+_MIN_CONTENT = 300  # What the header and the buttons need when the grid is small.
 
 _ARROWS = {
     "Arrow Up": (-1, 0),
@@ -47,6 +50,7 @@ class SudokuApp:
 
         self._build()
         page.on_resize = lambda _: self._refresh()
+        page.on_media_change = lambda _: self._refresh()
         page.on_platform_brightness_change = lambda _: self._refresh()
         page.on_keyboard_event = self._on_key
         self._start(Difficulty.EASY)
@@ -55,7 +59,13 @@ class SudokuApp:
 
     def _build(self) -> None:
         self._title = ft.Text("Sudoku", size=24, weight=ft.FontWeight.BOLD)
-        self._level = ft.Text(key="difficulty", size=14)
+        self._level = ft.Text(
+            key="difficulty",
+            size=14,
+            expand=True,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
         self._new_game = ft.OutlinedButton(
             "New game",
             key="new-game",
@@ -68,6 +78,7 @@ class SudokuApp:
                 ft.Row(
                     [self._title, self._level],
                     spacing=10,
+                    expand=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 self._new_game,
@@ -118,7 +129,12 @@ class SudokuApp:
             spacing=_PAD_GAP,
         )
 
-        self._content = ft.Column([self._header, self._grid, pad], spacing=_GAP)
+        self._content = ft.Column(
+            [self._header, self._grid, pad],
+            key="content",
+            spacing=_GAP,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        )
         self.page.padding = 0
         self.page.add(
             ft.SafeArea(
@@ -162,7 +178,7 @@ class SudokuApp:
     def _refresh(self) -> None:
         """Bring every control in line with the game, the window and the theme."""
         palette = self._palette()
-        cell_size, button_height = self._sizes()
+        content_width, cell_size, button_height = self._sizes()
 
         for cell, look in cell_looks(self.game, palette).items():
             container = self._cells[cell]
@@ -181,7 +197,7 @@ class SudokuApp:
             box.bgcolor = palette.line
         self._grid.bgcolor = palette.strong_line
         self._grid.width = self._grid.height = SIZE * cell_size + _LINES
-        self._content.width = self._grid.width
+        self._content.width = content_width
 
         self.page.bgcolor = palette.page
         self._title.color = self._level.color = palette.ink
@@ -200,15 +216,18 @@ class SudokuApp:
     def _palette(self) -> Palette:
         return DARK if self.page.platform_brightness == ft.Brightness.DARK else LIGHT
 
-    def _sizes(self) -> tuple[int, int]:
-        """Return the cell size and button height that make the best use of the window."""
-        width = (self.page.width or 0) - 2 * _MARGIN - _LINES
+    def _sizes(self) -> tuple[int, int, int]:
+        """Return the content width, cell size and button height that fit the window."""
+        bars = self.page.media.padding  # Status bar, navigation bar and notch.
+        width = int((self.page.width or 0) - bars.left - bars.right) - 2 * _MARGIN
+        height = int((self.page.height or 0) - bars.top - bars.bottom) - 2 * _MARGIN
         # What is left for the cells and the three rows of buttons.
-        height = (self.page.height or 0) - 2 * _MARGIN - _HEADER - 2 * _GAP - 2 * _PAD_GAP - _LINES
-        cell = int(min(width, height - 3 * _MIN_BUTTON) // SIZE)
+        free = height - _HEADER - 2 * _GAP - 2 * _PAD_GAP - _LINES
+        cell = min(width - _LINES, free - 3 * _MIN_BUTTON) // SIZE
         cell = max(_MIN_CELL, min(_MAX_CELL, cell))
-        button = int((height - SIZE * cell) // 3)
-        return cell, max(_MIN_BUTTON, min(_MAX_BUTTON, button))
+        button = max(_MIN_BUTTON, min(_MAX_BUTTON, (free - SIZE * cell) // 3))
+        content = max(SIZE * cell + _LINES, min(width, _MIN_CONTENT))
+        return content, cell, button
 
     # Input.
 
@@ -286,6 +305,7 @@ class SudokuApp:
             ),
             content_padding=ft.Padding.only(left=24, top=12, right=24, bottom=12),
             actions_padding=0,
+            scrollable=True,
             bgcolor=palette.page,
             shape=ft.RoundedRectangleBorder(radius=12),
             on_dismiss=lambda _: self._forget_dialog(dialog),
@@ -311,12 +331,13 @@ class SudokuApp:
     def _start(self, difficulty: Difficulty) -> None:
         self._busy = True
         self._refresh()
-        # Generating takes a while on a phone, so it must not block the screen.
-        self.page.run_thread(self._generate, difficulty)
+        self.page.run_task(self._generate, difficulty)
 
-    def _generate(self, difficulty: Difficulty) -> None:
+    async def _generate(self, difficulty: Difficulty) -> None:
         try:
-            self.game = Game.new(difficulty)
+            # This takes a while on a phone, so it runs in a thread. Everything else
+            # stays on the event loop: two threads must not redraw at the same time.
+            self.game = await asyncio.to_thread(Game.new, difficulty)
             self._difficulty = difficulty
         finally:
             self._busy = False

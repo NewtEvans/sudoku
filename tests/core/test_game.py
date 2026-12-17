@@ -6,7 +6,7 @@ import pytest
 from puzzles import PUZZLE, SOLUTION
 
 from sudoku.core.board import Board
-from sudoku.core.game import ERASER, Game
+from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty, generate
 
 # In PUZZLE, (0, 2) is empty and needs a 4. A 1 there breaks no rule yet, but it is wrong.
@@ -131,43 +131,55 @@ class TestMistakes:
         game.pick(WRONG)
         game.tap(*CELL)
         game.tap(*CELL)
-        game.pick_eraser()
-        game.tap(*CELL)
-        game.pick(WRONG)
+        game.erase()
         game.tap(*CELL)
         assert game.mistakes == 1
 
-    def test_another_wrong_digit_or_cell_counts_again(self, game: Game) -> None:
+    def test_tapping_a_mistake_elsewhere_only_selects_it(self, game: Game) -> None:
         game.pick(WRONG)
         game.tap(*CELL)
+        game.select(8, 8)
+        game.pick(2)
+        game.tap(*CELL)
+        assert game.selected == CELL
+        assert game.get(*CELL) == WRONG
+        assert game.picked == 2
+        assert game.mistakes == 1
+        game.tap(*CELL)
+        assert game.get(*CELL) == 2
+
+    def test_another_wrong_digit_or_cell_counts_again(self, game: Game) -> None:
+        game.pick(WRONG)
         game.tap(0, 5)
+        game.tap(*CELL)
         game.pick(2)
         game.tap(*CELL)
         assert game.mistakes == 3
 
 
-class TestEraser:
-    def test_erases_a_mistake(self, game: Game) -> None:
+class TestErase:
+    def test_clears_the_mistake_and_keeps_the_pick(self, game: Game) -> None:
         game.pick(WRONG)
         game.tap(*CELL)
-        game.pick_eraser()
-        assert game.picked == ERASER
-        game.tap(*CELL)
-        assert game.get(*CELL) == 0
-        assert game.mistakes == 1
-        assert game.picked == ERASER
-
-    def test_empty_cell_stays_empty(self, game: Game) -> None:
-        game.pick_eraser()
-        game.tap(*CELL)
+        game.erase()
         assert game.get(*CELL) == 0
         assert game.selected == CELL
+        assert game.picked == WRONG
+        assert game.mistakes == 1
 
-    def test_correct_digit_is_picked_not_erased(self, game: Game) -> None:
-        game.pick_eraser()
-        game.tap(0, 0)
-        assert game.get(0, 0) == 5
-        assert game.picked == 5
+    @pytest.mark.parametrize("cell", [(0, 0), CELL, (0, 3)], ids=["given", "correct", "empty"])
+    def test_leaves_other_cells_alone(self, game: Game, cell: tuple[int, int]) -> None:
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        game.select(*cell)
+        before = game.get(*cell)
+        game.erase()
+        assert game.get(*cell) == before
+        assert game.picked == RIGHT
+
+    def test_without_a_current_cell_does_nothing(self, game: Game) -> None:
+        game.erase()
+        assert game.selected is None
 
 
 class TestRemaining:
@@ -210,8 +222,10 @@ class TestWin:
         game.pick(4)
         game.tap(0, 3)
         assert not game.is_won
+        game.select(0, 2)
         game.tap(0, 2)
         game.pick(6)
+        game.select(0, 3)
         game.tap(0, 3)
         assert game.is_won
         assert game.mistakes == 2

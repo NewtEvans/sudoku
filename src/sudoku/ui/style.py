@@ -17,7 +17,7 @@ class Palette:
     strong_line: str  # Between boxes and around the grid.
     selected: str  # The current cell and the picked button.
     same: str  # Cells with the picked digit.
-    peer: str  # The row, column and box of the current cell.
+    peer: str  # The rows, columns and boxes from _paths().
     wrong: str
     wrong_ink: str
 
@@ -62,14 +62,36 @@ class CellLook:
 
 def cell_looks(game: Game, palette: Palette) -> dict[Cell, CellLook]:
     """Decide how every cell looks in the current state of the game."""
+    paths = _paths(game)
     return {
-        (row, col): _cell_look(game, row, col, palette)
+        (row, col): _cell_look(game, row, col, palette, paths)
         for row in range(SIZE)
         for col in range(SIZE)
     }
 
 
-def _cell_look(game: Game, row: int, col: int, palette: Palette) -> CellLook:
+def _paths(game: Game) -> frozenset[Cell]:
+    """Return the row, column and box of the current cell.
+
+    Without one, return those of every correct picked digit: where it can not go.
+    """
+    if game.selected is not None:
+        return peers(*game.selected)
+    if game.picked is None:
+        return frozenset()
+    return frozenset().union(
+        *(
+            peers(row, col)
+            for row in range(SIZE)
+            for col in range(SIZE)
+            if game.get(row, col) == game.picked and not game.is_wrong(row, col)
+        )
+    )
+
+
+def _cell_look(
+    game: Game, row: int, col: int, palette: Palette, paths: frozenset[Cell]
+) -> CellLook:
     digit = game.get(row, col)
     given = game.is_given(row, col)
     wrong = game.is_wrong(row, col)
@@ -79,14 +101,14 @@ def _cell_look(game: Game, row: int, col: int, palette: Palette) -> CellLook:
         color = palette.ink if given else palette.pen
     return CellLook(
         text=str(digit) if digit != EMPTY else "",
-        background=_background(game, row, col, palette),
+        background=_background(game, row, col, palette, paths),
         color=color,
         bold=given,
         underline=wrong,  # Mistakes must not depend on color alone.
     )
 
 
-def _background(game: Game, row: int, col: int, palette: Palette) -> str:
+def _background(game: Game, row: int, col: int, palette: Palette, paths: frozenset[Cell]) -> str:
     if game.selected == (row, col):
         return palette.selected
     if game.is_wrong(row, col):
@@ -94,6 +116,6 @@ def _background(game: Game, row: int, col: int, palette: Palette) -> str:
     digit = game.get(row, col)
     if digit != EMPTY and digit == game.picked:
         return palette.same
-    if game.selected is not None and (row, col) in peers(*game.selected):
+    if (row, col) in paths:
         return palette.peer
     return palette.cell

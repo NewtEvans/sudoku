@@ -100,8 +100,44 @@ class TestPick:
 
     @pytest.mark.parametrize("digit", [-1, 0, 10])
     def test_rejects_an_invalid_digit(self, game: Game, digit: int) -> None:
+        game.select(0, 0)
         with pytest.raises(ValueError, match="digit"):
             game.pick(digit)
+        assert game.selected == (0, 0)
+
+    @pytest.mark.parametrize("cell", [(0, 0), CELL], ids=["given", "placed"])
+    def test_picking_another_digit_leaves_a_correct_cell(
+        self, game: Game, cell: tuple[int, int]
+    ) -> None:
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        game.tap(*cell)
+        game.pick(8)
+        assert game.selected is None
+        assert game.position == cell
+        assert game.picked == 8
+
+    def test_picking_the_digit_of_the_current_cell_keeps_it(self, game: Game) -> None:
+        game.tap(0, 0)
+        game.pick(5)
+        assert game.selected == (0, 0)
+
+    def test_picking_keeps_an_empty_cell_or_a_mistake(self, game: Game) -> None:
+        game.select(*CELL)
+        game.pick(WRONG)
+        assert game.selected == CELL
+        game.tap(*CELL)
+        game.pick(RIGHT)
+        assert game.selected == CELL
+        game.tap(*CELL)
+        assert game.get(*CELL) == RIGHT
+
+    def test_position_follows_the_current_cell(self, game: Game) -> None:
+        assert game.position is None
+        game.select(3, 3)
+        assert game.position == (3, 3)
+        game.tap(4, 4)
+        assert game.position == (4, 4)
 
 
 class TestMistakes:

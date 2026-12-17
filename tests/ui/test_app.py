@@ -146,6 +146,16 @@ def test_tapping_a_digit_in_the_grid_picks_its_button(screen: Screen) -> None:
     assert screen.background("digit-4") == LIGHT.cell
 
 
+def test_picking_another_digit_shows_where_it_can_not_go(screen: Screen) -> None:
+    screen.tap("digit-4")
+    screen.tap("cell-0-2")
+    assert screen.background("cell-0-2") == LIGHT.selected
+    screen.tap("digit-8")
+    assert screen.background("cell-0-2") == LIGHT.peer  # There is an 8 in this box.
+    assert screen.background("cell-2-2") == LIGHT.same
+    assert screen.background("digit-8") == LIGHT.selected
+
+
 def test_one_click_erases_the_mistake_and_keeps_the_digit(screen: Screen) -> None:
     screen.tap("digit-1")
     screen.tap("cell-0-2")
@@ -209,6 +219,15 @@ class TestKeyboard:
             screen.press(key)
             assert screen.app.game.selected == expected
         assert screen.app.game.picked == 4  # Moving over a digit does not pick it.
+
+    def test_arrows_continue_where_the_last_cell_was(self, screen: Screen) -> None:
+        screen.tap("cell-4-3")  # A given 8.
+        screen.press("1")
+        assert screen.app.game.selected is None
+        screen.press("Enter")  # No current cell, so nothing to play.
+        assert screen.app.game.picked == 1
+        screen.press("Arrow Right")
+        assert screen.app.game.selected == (4, 4)
 
     def test_first_arrow_selects_the_first_cell(self, screen: Screen) -> None:
         screen.press("Enter")  # Nothing to tap yet.

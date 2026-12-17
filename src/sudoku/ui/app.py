@@ -273,9 +273,9 @@ class SudokuApp:
             self._pick(int(key))
 
     def _neighbor(self, rows: int, cols: int) -> Cell:
-        if self.game.selected is None:
+        if self.game.position is None:
             return 0, 0
-        row, col = self.game.selected
+        row, col = self.game.position
         return min(max(row + rows, 0), SIZE - 1), min(max(col + cols, 0), SIZE - 1)
 
     # Starting a new game.

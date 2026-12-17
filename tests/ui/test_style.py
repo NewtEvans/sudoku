@@ -47,11 +47,6 @@ def test_picked_digit_is_highlighted_without_a_current_cell(game: Game) -> None:
     assert look(game, 0, 1).background == LIGHT.cell
 
 
-def test_eraser_highlights_no_digit(game: Game) -> None:
-    game.pick_eraser()
-    assert {cell.background for cell in cell_looks(game, LIGHT).values()} == {LIGHT.cell}
-
-
 def test_only_the_wrong_digit_turns_red(game: Game) -> None:
     game.pick(5)
     game.tap(0, 2)

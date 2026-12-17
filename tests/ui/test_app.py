@@ -146,14 +146,14 @@ def test_tapping_a_digit_in_the_grid_picks_its_button(screen: Screen) -> None:
     assert screen.background("digit-4") == LIGHT.cell
 
 
-def test_mistakes_are_counted_and_can_be_erased(screen: Screen) -> None:
+def test_one_click_erases_the_mistake_and_keeps_the_digit(screen: Screen) -> None:
     screen.tap("digit-1")
     screen.tap("cell-0-2")
     assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
     screen.tap("erase")
-    assert screen.background("erase") == LIGHT.selected
-    screen.tap("cell-0-2")
     assert screen.text(0, 2) == ""
+    assert screen.background("erase") == LIGHT.cell
+    assert screen.background("digit-1") == LIGHT.selected
     assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
 
 
@@ -189,13 +189,12 @@ class TestKeyboard:
         assert screen.text(0, 2) == "4"
 
     @pytest.mark.parametrize("key", ["Backspace", "Delete", "0", "Numpad 0"])
-    def test_pick_the_eraser(self, screen: Screen, key: str) -> None:
+    def test_erase(self, screen: Screen, key: str) -> None:
         screen.tap("digit-1")
         screen.tap("cell-0-2")
         screen.press(key)
-        assert screen.text(0, 2) == "1"
-        screen.press("Enter")
         assert screen.text(0, 2) == ""
+        assert screen.app.game.picked == 1
 
     def test_arrows_move_and_stop_at_the_edge(self, screen: Screen) -> None:
         screen.tap("digit-4")

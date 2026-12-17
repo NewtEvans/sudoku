@@ -6,7 +6,7 @@ from collections.abc import Callable
 import flet as ft
 
 from sudoku.core.board import CELLS, SIZE, Board
-from sudoku.core.game import ERASER, Game
+from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
 from sudoku.ui.style import DARK, LIGHT, Palette, cell_looks
@@ -101,9 +101,7 @@ class SudokuApp:
 
         self._left = {digit: ft.Text(key=f"left-{digit}", size=12) for digit in _DIGITS}
         self._digit_buttons = {digit: self._build_digit(digit) for digit in _DIGITS}
-        self._erase_button = _button(
-            "erase", ft.Text("Erase", size=15), lambda: self._pick(ERASER), expand=True
-        )
+        self._erase_button = _button("erase", ft.Text("Erase", size=15), self._erase, expand=True)
         digits = list(self._digit_buttons.values())
         pad = ft.Column(
             [
@@ -199,11 +197,12 @@ class SudokuApp:
             if self._busy
             else f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
         )
-        _paint(self._new_game, palette, disabled=self._busy)
-        for value, button in [*self._digit_buttons.items(), (ERASER, self._erase_button)]:
-            _paint(button, palette, disabled=self._busy, picked=value == self.game.picked)
-            button.height = button_height
+        for button in (self._new_game, self._erase_button):
+            _paint(button, palette, disabled=self._busy)
+        self._erase_button.height = button_height
         for digit, button in self._digit_buttons.items():
+            _paint(button, palette, disabled=self._busy, picked=digit == self.game.picked)
+            button.height = button_height
             left = self.game.remaining(digit)
             self._left[digit].value = str(left)
             # A finished digit disappears but keeps its place in the row.
@@ -242,14 +241,15 @@ class SudokuApp:
             self._win_shown = True
             self._ask("Solved!")
 
-    def _pick(self, value: int) -> None:
-        if self._busy:
-            return
-        if value == ERASER:
-            self.game.pick_eraser()
-        else:
-            self.game.pick(value)
-        self._refresh()
+    def _pick(self, digit: int) -> None:
+        if not self._busy:
+            self.game.pick(digit)
+            self._refresh()
+
+    def _erase(self) -> None:
+        if not self._busy:
+            self.game.erase()
+            self._refresh()
 
     def _move(self, rows: int, cols: int) -> None:
         if not self._busy:
@@ -266,7 +266,7 @@ class SudokuApp:
             if self.game.selected is not None:
                 self._tap(*self.game.selected)
         elif key in ("0", "Backspace", "Delete"):
-            self._pick(ERASER)
+            self._erase()
         elif key == "N":
             self._ask_new_game()
         elif len(key) == 1 and key in "123456789":

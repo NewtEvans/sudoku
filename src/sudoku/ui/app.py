@@ -1,6 +1,7 @@
 """The game screen: draws a Game and passes input to it. No game rules here."""
 
 import asyncio
+from collections.abc import Callable
 
 import flet as ft
 
@@ -50,6 +51,7 @@ class SudokuApp:
         self._difficulty = Difficulty.EASY
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
+        self._win_shown = False
 
         self._build()
         page.on_resize = lambda _: self._refresh()
@@ -65,13 +67,8 @@ class SudokuApp:
         self._status = ft.Text(
             key="status", size=14, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
         )
-        self._new_game = ft.OutlinedButton(
-            "New game",
-            key="new-game",
-            width=104,
-            height=44,
-            on_click=lambda _: self._ask("New game"),
-        )
+        self._new_game = _button("new-game", ft.Text("New game", size=15), self._ask_new_game)
+        self._new_game.width, self._new_game.height = 104, 44
         self._header = ft.Row(
             [
                 ft.Column(
@@ -104,8 +101,8 @@ class SudokuApp:
 
         self._left = {digit: ft.Text(key=f"left-{digit}", size=12) for digit in _DIGITS}
         self._digit_buttons = {digit: self._build_digit(digit) for digit in _DIGITS}
-        self._erase_button = ft.OutlinedButton(
-            "Erase", key="erase", expand=True, on_click=lambda _: self._pick(ERASER)
+        self._erase_button = _button(
+            "erase", ft.Text("Erase", size=15), lambda: self._pick(ERASER), expand=True
         )
         digits = list(self._digit_buttons.values())
         pad = ft.Column(
@@ -147,21 +144,14 @@ class SudokuApp:
             on_click=lambda _: self._tap(row, col),
         )
 
-    def _build_digit(self, digit: int) -> ft.OutlinedButton:
-        return ft.OutlinedButton(
-            ft.Column(
-                [
-                    ft.Text(str(digit), size=24, style=ft.TextStyle(height=1.1)),
-                    self._left[digit],
-                ],
-                spacing=0,
-                tight=True,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            key=f"digit-{digit}",
-            expand=True,
-            on_click=lambda _: self._pick(digit),
+    def _build_digit(self, digit: int) -> ft.Container:
+        content = ft.Column(
+            [ft.Text(str(digit), size=24, style=ft.TextStyle(height=1.1)), self._left[digit]],
+            spacing=0,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        return _button(f"digit-{digit}", content, lambda: self._pick(digit), expand=True)
 
     def _build_box(self, top: int, left: int) -> ft.Container:
         return ft.Container(
@@ -209,19 +199,16 @@ class SudokuApp:
             if self._busy
             else f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
         )
-        self._new_game.style = _button_style(palette)
-        self._new_game.disabled = self._busy
-
+        _paint(self._new_game, palette, disabled=self._busy)
         for value, button in [*self._digit_buttons.items(), (ERASER, self._erase_button)]:
-            button.style = _button_style(palette, picked=value == self.game.picked)
+            _paint(button, palette, disabled=self._busy, picked=value == self.game.picked)
             button.height = button_height
-            button.disabled = self._busy
         for digit, button in self._digit_buttons.items():
             left = self.game.remaining(digit)
             self._left[digit].value = str(left)
             # A finished digit disappears but keeps its place in the row.
-            button.opacity = 1 if left else 0
-            button.disabled = self._busy or not left
+            if not left:
+                button.opacity, button.disabled = 0, True
         self.page.update()
 
     def _palette(self) -> Palette:
@@ -248,6 +235,11 @@ class SudokuApp:
         self.game.tap(row, col)
         self._refresh()
         if self.game.is_won:
+            self._show_win()
+
+    def _show_win(self) -> None:
+        if self._dialog is None:
+            self._win_shown = True
             self._ask("Solved!")
 
     def _pick(self, value: int) -> None:
@@ -275,6 +267,8 @@ class SudokuApp:
                 self._tap(*self.game.selected)
         elif key in ("0", "Backspace", "Delete"):
             self._pick(ERASER)
+        elif key == "N":
+            self._ask_new_game()
         elif len(key) == 1 and key in "123456789":
             self._pick(int(key))
 
@@ -285,6 +279,9 @@ class SudokuApp:
         return min(max(row + rows, 0), SIZE - 1), min(max(col + cols, 0), SIZE - 1)
 
     # Starting a new game.
+
+    def _ask_new_game(self) -> None:
+        self._ask("New game")
 
     def _ask(self, title: str) -> None:
         """Ask for a difficulty. Cancelling keeps the current game."""
@@ -350,6 +347,8 @@ class SudokuApp:
         # Flet reports a closed dialog late, when another one may be open already.
         if self._dialog is dialog:
             self._dialog = None
+            if self.game.is_won and not self._win_shown:
+                self._show_win()  # Won while the dialog was still closing.
 
     def _start(self, difficulty: Difficulty) -> None:
         self._busy = True
@@ -362,6 +361,7 @@ class SudokuApp:
             # stays on the event loop: two threads must not redraw at the same time.
             self.game = await asyncio.to_thread(Game.new, difficulty)
             self._difficulty = difficulty
+            self._win_shown = False
         finally:
             self._busy = False
             self._refresh()
@@ -375,15 +375,43 @@ def _mistakes(game: Game) -> str:
     return f"Mistakes: {game.mistakes}"
 
 
-def _button_style(palette: Palette, picked: bool = False) -> ft.ButtonStyle:
+def _button(
+    key: str, content: ft.Control, on_click: Callable[[], None], expand: bool = False
+) -> ft.Container:
+    """Build a button for the game screen.
+
+    Not a Flet button, because those take keyboard focus: Enter would press the
+    button and play in the grid at the same time.
+    """
+    return ft.Container(
+        content,
+        key=key,
+        expand=expand,
+        alignment=ft.Alignment.CENTER,
+        border_radius=8,
+        on_click=lambda _: on_click(),
+    )
+
+
+def _paint(
+    button: ft.Container, palette: Palette, disabled: bool = False, picked: bool = False
+) -> None:
+    button.bgcolor = palette.selected if picked else palette.cell
+    button.border = ft.Border.all(1, palette.line)
+    button.disabled = disabled
+    button.opacity = 0.4 if disabled else 1
+    texts = button.content.controls if isinstance(button.content, ft.Column) else [button.content]
+    for text in texts:
+        text.color = palette.ink
+        text.weight = ft.FontWeight.W_600
+
+
+def _button_style(palette: Palette) -> ft.ButtonStyle:
+    """Make the buttons in the dialog look like the ones on the game screen."""
     return ft.ButtonStyle(
-        color={
-            ft.ControlState.DEFAULT: palette.ink,
-            ft.ControlState.DISABLED: ft.Colors.with_opacity(0.4, palette.ink),
-        },
-        bgcolor=palette.selected if picked else palette.cell,
+        color=palette.ink,
+        bgcolor=palette.cell,
         side=ft.BorderSide(1, palette.line),
         shape=ft.RoundedRectangleBorder(radius=8),
-        padding=ft.Padding.symmetric(horizontal=4),
         text_style=ft.TextStyle(size=15, weight=ft.FontWeight.W_600),
     )

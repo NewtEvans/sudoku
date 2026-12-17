@@ -91,7 +91,7 @@ class Screen:
         return self.find(f"cell-{row}-{col}").content.value
 
     def background(self, button: str) -> str:
-        return self.find(button).style.bgcolor
+        return self.find(button).bgcolor
 
 
 @pytest.fixture
@@ -216,6 +216,18 @@ class TestKeyboard:
         screen.press("Arrow Down")
         assert screen.app.game.selected == (0, 0)
 
+    def test_n_opens_the_new_game_dialog(self, screen: Screen) -> None:
+        screen.press("N")
+        assert len(screen.page.dialogs) == 1
+
+    def test_no_button_on_the_game_screen_takes_keyboard_focus(self, screen: Screen) -> None:
+        # Enter would press a focused button and play in the grid at the same time.
+        # A Container without ink is not focusable; Flet buttons always are.
+        for key in ["new-game", "erase", *(f"digit-{digit}" for digit in range(1, 10))]:
+            button = screen.find(key)
+            assert isinstance(button, ft.Container)
+            assert not button.ink
+
     def test_other_keys_and_shortcuts_do_nothing(self, screen: Screen) -> None:
         for key in ["A", "Z", "F5", "Numpad Add"]:
             screen.press(key)
@@ -309,6 +321,17 @@ class TestWin:
         almost_solved.tap("cancel")
         almost_solved.tap("cell-0-2")
         assert almost_solved.page.dialogs == []
+
+    def test_win_is_shown_after_a_dialog_that_is_still_closing(self, almost_solved: Screen) -> None:
+        # Flet reports a dialog dismissed by a tap outside only after its animation.
+        almost_solved.tap("digit-4")
+        almost_solved.tap("new-game")
+        closing = almost_solved.page.dialogs.pop()
+        almost_solved.tap("cell-0-2")
+        assert almost_solved.app.game.is_won
+        closing.on_dismiss(None)
+        [dialog] = almost_solved.page.dialogs
+        assert dialog.title.value == "Solved!"
 
 
 class TestLayout:

@@ -146,7 +146,7 @@ def test_tapping_a_digit_in_the_grid_picks_its_button(screen: Screen) -> None:
     assert screen.background("digit-4") == LIGHT.cell
 
 
-def test_picking_another_digit_shows_where_it_can_not_go(screen: Screen) -> None:
+def test_picking_another_digit_highlights_its_row_column_and_box(screen: Screen) -> None:
     screen.tap("digit-4")
     screen.tap("cell-0-2")
     assert screen.background("cell-0-2") == LIGHT.selected

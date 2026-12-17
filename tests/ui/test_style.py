@@ -7,6 +7,7 @@ from puzzles import PUZZLE
 
 from sudoku.core.board import Board
 from sudoku.core.game import Game
+from sudoku.core.rules import peers
 from sudoku.ui.style import DARK, LIGHT, CellLook, Palette, cell_looks
 
 
@@ -46,43 +47,30 @@ def test_picked_digit_is_highlighted_without_a_current_cell(game: Game) -> None:
     assert look(game, 1, 5).background == LIGHT.same
 
 
-def test_picked_digit_highlights_its_rows_and_columns(game: Game) -> None:
-    game.pick(5)  # Given at (0, 0), (1, 5) and (7, 8).
-    for cell in [(0, 8), (8, 0), (1, 8), (8, 5), (7, 0), (2, 8)]:
-        assert look(game, *cell).background == LIGHT.peer, cell
-    for cell in [(3, 1), (4, 4), (2, 7), (8, 1)]:
-        assert look(game, *cell).background == LIGHT.cell, cell
+def test_picked_digit_highlights_the_row_column_and_box_of_one_copy() -> None:
+    # The 1 is given at (0, 3), (1, 2), (2, 6) and (3, 1). The top left box comes
+    # first, although the 1 in the next box is in a higher row.
+    game = Game(
+        Board.from_string(
+            "063180004841600037009734106910000608006007002052860009000340060690008403000906020"
+        )
+    )
+    game.pick(1)
+    looks = cell_looks(game, LIGHT)
+    copies = {(0, 3), (1, 2), (2, 6), (3, 1)}
+    assert {cell for cell in looks if looks[cell].background == LIGHT.same} == copies
+    shaded = {cell for cell in looks if looks[cell].background == LIGHT.peer}
+    assert shaded == peers(1, 2)
 
 
-def test_picked_digit_highlights_only_the_box_nearest_to_the_top_left(game: Game) -> None:
-    game.pick(9)  # Given at (1, 4), (2, 1), (7, 5) and (8, 8).
-    # The top left box comes first, although the 9 in the next box is in a higher row.
-    for cell in [(0, 0), (0, 2)]:
-        assert look(game, *cell).background == LIGHT.peer, cell
-    for cell in [(0, 3), (6, 3), (6, 6), (6, 7)]:
-        assert look(game, *cell).background == LIGHT.cell, cell
-
-
-def test_wrongly_placed_digit_does_not_take_the_box_highlight(game: Game) -> None:
+def test_wrongly_placed_digit_highlights_nothing_else(game: Game) -> None:
     game.pick(1)  # Given at (1, 3), (4, 8) and (7, 4).
     game.tap(0, 2)  # Wrong, and in the top left box.
     game.pick(1)
-    assert look(game, 0, 2).background == LIGHT.wrong
-    assert look(game, 2, 1).background == LIGHT.cell
-    assert look(game, 2, 5).background == LIGHT.peer
-
-
-def test_wrongly_placed_digit_does_not_rule_out_cells(game: Game) -> None:
-    game.pick(5)
-    game.tap(4, 4)  # This 5 is right, the next one is wrong.
-    game.tap(3, 7)
-    game.tap(0, 0)
-    game.pick(1)
-    game.pick(5)
     assert game.selected is None
-    assert look(game, 3, 7).background == LIGHT.wrong
-    assert look(game, 4, 7).background == LIGHT.peer  # In the row of the right 5.
-    assert look(game, 5, 7).background == LIGHT.cell  # In the column of the wrong one.
+    assert look(game, 0, 2).background == LIGHT.wrong
+    assert look(game, 2, 1).background == LIGHT.cell  # In the box of the wrong 1.
+    assert look(game, 2, 5).background == LIGHT.peer  # In the box of the right one.
 
 
 def test_current_cell_hides_the_paths_of_the_picked_digit(game: Game) -> None:

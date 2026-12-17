@@ -17,7 +17,7 @@ class Palette:
     strong_line: str  # Between boxes and around the grid.
     selected: str  # The current cell and the picked button.
     same: str  # Cells with the picked digit.
-    peer: str  # The rows, columns and box from _paths().
+    peer: str  # The row, column and box from _paths().
     wrong: str
     wrong_ink: str
 
@@ -73,8 +73,8 @@ def cell_looks(game: Game, palette: Palette) -> dict[Cell, CellLook]:
 def _paths(game: Game) -> frozenset[Cell]:
     """Return the row, column and box of the current cell.
 
-    Without one, return the row and column of every correct picked digit. Only the
-    one nearest to the top left box adds its box, or most of the grid would light up.
+    Without one, return those of a single correct picked digit, the one nearest to
+    the top left box. Those of every copy would cover most of the grid.
     """
     if game.selected is not None:
         return peers(*game.selected)
@@ -88,9 +88,7 @@ def _paths(game: Game) -> frozenset[Cell]:
     ]
     if not placed:
         return frozenset()
-    first = min(placed, key=lambda cell: (cell[0] // BOX, cell[1] // BOX))
-    lines = {(r, c) for row, col in placed for r, c in peers(row, col) if r == row or c == col}
-    return peers(*first) | lines
+    return peers(*min(placed, key=lambda cell: (cell[0] // BOX, cell[1] // BOX)))
 
 
 def _cell_look(

@@ -21,6 +21,7 @@ class Game:
         self._board = board.copy()
         self._solution = solution
         self._selected: Cell | None = None
+        self._position: Cell | None = None
         self._picked: int | None = None
         self._mistakes: set[tuple[Cell, int]] = set()
 
@@ -31,8 +32,13 @@ class Game:
 
     @property
     def selected(self) -> Cell | None:
-        """The current cell: the last one tapped or moved to."""
+        """The current cell, or None at the start and after picking a digit."""
         return self._selected
+
+    @property
+    def position(self) -> Cell | None:
+        """The last current cell. Moving continues from here even if there is none now."""
+        return self._position
 
     @property
     def picked(self) -> int | None:
@@ -66,16 +72,24 @@ class Game:
             for col in range(SIZE)
         )
 
-    def pick(self, digit: int) -> None:
-        """Pick a digit 1-9. It stays picked until another one is."""
+    def pick(self, digit: int, keep_cell: bool = False) -> None:
+        """Pick a digit 1-9. It stays picked until another one is.
+
+        Leaves the current cell. With keep_cell, an empty cell or a mistake stays
+        current, so that the digit can be played there.
+        """
         if not 1 <= digit <= SIZE:
             raise ValueError(f"digit must be 1-{SIZE}, got {digit}")
         self._picked = digit
+        if self._selected is not None:
+            playable = self._board.get(*self._selected) == EMPTY or self.is_wrong(*self._selected)
+            if not (keep_cell and playable):
+                self._selected = None
 
     def select(self, row: int, col: int) -> None:
         """Move to a cell without changing it."""
         self._board.get(row, col)  # Raises for a cell outside the board.
-        self._selected = (row, col)
+        self._selected = self._position = (row, col)
 
     def tap(self, row: int, col: int) -> None:
         """Place the picked digit in a cell.
@@ -83,6 +97,7 @@ class Game:
         A correct digit is locked: tapping it picks that digit instead.
         A mistake elsewhere is only selected, so that it can be erased.
         Tapping it again replaces it.
+        Placing the last one of a digit picks the next digit and leaves the cell.
         """
         was_selected = self._selected == (row, col)
         self.select(row, col)
@@ -95,6 +110,15 @@ class Game:
             self._board.set(row, col, self._picked)
             if self.is_wrong(row, col):
                 self._mistakes.add(((row, col), self._picked))
+            elif self.remaining(self._picked) == 0:
+                self._pick_next(self._picked)
+
+    def _pick_next(self, finished: int) -> None:
+        """Pick the next digit that still has cells to fill. After 9 comes 1."""
+        for digit in [*range(finished + 1, SIZE + 1), *range(1, finished)]:
+            if self.remaining(digit) > 0:
+                self.pick(digit)
+                return
 
     def erase(self) -> None:
         """Clear the mistake in the current cell. Anything else there stays."""

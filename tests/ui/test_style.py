@@ -44,7 +44,34 @@ def test_picked_digit_is_highlighted_without_a_current_cell(game: Game) -> None:
     game.pick(5)
     assert look(game, 0, 0).background == LIGHT.same
     assert look(game, 1, 5).background == LIGHT.same
-    assert look(game, 0, 1).background == LIGHT.cell
+
+
+def test_picked_digit_highlights_every_cell_it_can_not_go_to(game: Game) -> None:
+    game.pick(5)  # Given at (0, 0), (1, 5) and (7, 8).
+    for cell in [(0, 8), (8, 0), (2, 2), (1, 8), (8, 5), (2, 3), (7, 0), (2, 8), (6, 7)]:
+        assert look(game, *cell).background == LIGHT.peer, cell
+    for cell in [(3, 1), (4, 4), (2, 7), (8, 1)]:
+        assert look(game, *cell).background == LIGHT.cell, cell
+
+
+def test_wrongly_placed_digit_does_not_rule_out_cells(game: Game) -> None:
+    game.pick(5)
+    game.tap(4, 4)  # This 5 is right, the next one is wrong.
+    game.tap(3, 7)
+    game.tap(0, 0)
+    game.pick(1)
+    game.pick(5)
+    assert game.selected is None
+    assert look(game, 3, 7).background == LIGHT.wrong
+    assert look(game, 4, 7).background == LIGHT.peer  # In the row of the right 5.
+    assert look(game, 5, 7).background == LIGHT.cell  # In the column of the wrong one.
+
+
+def test_current_cell_hides_the_paths_of_the_picked_digit(game: Game) -> None:
+    game.pick(5)
+    game.select(4, 1)
+    assert look(game, 0, 8).background == LIGHT.cell
+    assert look(game, 4, 8).background == LIGHT.peer
 
 
 def test_only_the_wrong_digit_turns_red(game: Game) -> None:

@@ -100,8 +100,66 @@ class TestPick:
 
     @pytest.mark.parametrize("digit", [-1, 0, 10])
     def test_rejects_an_invalid_digit(self, game: Game, digit: int) -> None:
+        game.select(0, 0)
         with pytest.raises(ValueError, match="digit"):
             game.pick(digit)
+        assert game.selected == (0, 0)
+
+    @pytest.mark.parametrize("cell", [(0, 0), CELL], ids=["given", "placed"])
+    def test_picking_another_digit_leaves_a_correct_cell(
+        self, game: Game, cell: tuple[int, int]
+    ) -> None:
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        game.tap(*cell)
+        game.pick(8)
+        assert game.selected is None
+        assert game.position == cell
+        assert game.picked == 8
+
+    def test_picking_the_digit_of_the_current_cell_leaves_it_too(self, game: Game) -> None:
+        game.tap(0, 0)
+        game.pick(5)
+        assert game.selected is None
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.pick(WRONG)
+        assert game.selected is None
+
+    def test_picking_leaves_an_empty_cell(self, game: Game) -> None:
+        game.select(*CELL)
+        game.pick(RIGHT)
+        assert game.selected is None
+        assert game.position == CELL
+
+    def test_picking_leaves_a_mistake_and_the_next_tap_selects_it(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.pick(RIGHT)
+        assert game.selected is None
+        game.tap(*CELL)
+        assert game.selected == CELL
+        assert game.get(*CELL) == WRONG
+        game.tap(*CELL)
+        assert game.get(*CELL) == RIGHT
+
+    def test_picking_can_keep_an_empty_cell_or_a_mistake(self, game: Game) -> None:
+        game.select(*CELL)
+        game.pick(WRONG, keep_cell=True)
+        assert game.selected == CELL
+        game.tap(*CELL)
+        game.pick(RIGHT, keep_cell=True)
+        assert game.selected == CELL
+        game.tap(*CELL)
+        game.pick(8, keep_cell=True)
+        assert game.selected is None  # Nothing can be played on a correct digit.
+
+    def test_position_follows_the_current_cell(self, game: Game) -> None:
+        assert game.position is None
+        game.select(3, 3)
+        assert game.position == (3, 3)
+        game.tap(4, 4)
+        assert game.position == (4, 4)
 
 
 class TestMistakes:
@@ -123,6 +181,7 @@ class TestMistakes:
         game.pick(WRONG)
         game.tap(*CELL)
         game.pick(RIGHT)
+        game.select(*CELL)
         game.tap(*CELL)
         assert game.get(*CELL) == RIGHT
         assert game.mistakes == 1
@@ -153,6 +212,7 @@ class TestMistakes:
         game.tap(0, 5)
         game.tap(*CELL)
         game.pick(2)
+        game.select(*CELL)
         game.tap(*CELL)
         assert game.mistakes == 3
 
@@ -191,6 +251,7 @@ class TestRemaining:
         assert game.remaining(WRONG) == before
         before = game.remaining(RIGHT)
         game.pick(RIGHT)
+        game.select(*CELL)
         game.tap(*CELL)
         assert game.remaining(RIGHT) == before - 1
 
@@ -200,12 +261,77 @@ class TestRemaining:
             if digit == "5":
                 game.tap(*divmod(index, 9))
         assert game.remaining(5) == 0
+        game.pick(5)
         game.tap(*CELL)
         assert game.get(*CELL) == 0
         assert game.mistakes == 0
         game.pick(4)
         game.tap(0, 0)
         assert game.picked == 5
+
+
+class TestNextDigit:
+    """Finishing a digit picks the next one that is not finished."""
+
+    @staticmethod
+    def without(*cells: tuple[int, int]) -> Game:
+        """Start with the solution, only the given cells are empty."""
+        empty = {row * 9 + col for row, col in cells}
+        return Game(
+            Board.from_string("".join("0" if i in empty else d for i, d in enumerate(SOLUTION)))
+        )
+
+    def test_last_one_picks_the_next_digit(self) -> None:
+        game = self.without((0, 2), (0, 0))  # 4 and 5
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.picked == 5
+        assert game.selected is None
+        assert game.position == (0, 2)
+
+    def test_earlier_ones_keep_the_digit(self) -> None:
+        game = self.without((0, 2), (1, 7), (0, 0))  # 4, 4 and 5
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.picked == 4
+        assert game.selected == (0, 2)
+
+    def test_skips_finished_digits(self) -> None:
+        game = self.without((0, 2), (0, 5))  # 4 and 8
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.picked == 8
+
+    def test_goes_from_9_back_to_1(self) -> None:
+        game = self.without((0, 6), (0, 7))  # 9 and 1
+        game.pick(9)
+        game.tap(0, 6)
+        assert game.picked == 1
+
+    def test_fixing_the_last_mistake_moves_on(self) -> None:
+        game = self.without((0, 2), (0, 0))  # 4 and 5
+        game.pick(5)
+        game.tap(0, 2)
+        assert game.picked == 5  # A mistake finishes nothing.
+        game.pick(4)
+        game.select(0, 2)
+        game.tap(0, 2)
+        assert game.picked == 5
+        assert game.mistakes == 1
+
+    def test_winning_keeps_the_digit(self) -> None:
+        game = self.without((0, 2))
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.is_won
+        assert game.picked == 4
+        assert game.selected == (0, 2)
+
+    def test_tapping_a_finished_digit_only_picks_it(self) -> None:
+        game = self.without((0, 2))
+        game.tap(0, 0)
+        assert game.picked == 5
+        assert game.selected == (0, 0)
 
 
 class TestWin:

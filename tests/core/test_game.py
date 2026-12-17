@@ -198,7 +198,6 @@ class TestRemaining:
 
 class TestWin:
     def test_last_correct_digit_wins(self, almost_won: Game) -> None:
-        almost_won.pick(5)
         almost_won.pick(RIGHT)
         almost_won.tap(*CELL)
         assert almost_won.is_won

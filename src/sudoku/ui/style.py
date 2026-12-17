@@ -15,11 +15,11 @@ class Palette:
     pen: str  # The player's digits.
     line: str  # Between cells.
     strong_line: str  # Between boxes and around the grid.
-    selected: str
-    same: str  # Cells with the same digit as the selected one.
-    peer: str  # The row, column and box of the selected cell.
-    conflict: str
-    conflict_ink: str
+    selected: str  # The current cell and the picked button.
+    same: str  # Cells with the picked digit.
+    peer: str  # The row, column and box of the current cell.
+    wrong: str
+    wrong_ink: str
 
 
 LIGHT = Palette(
@@ -32,8 +32,8 @@ LIGHT = Palette(
     selected="#FFE066",
     same="#CBDCFF",
     peer="#F1EEE3",
-    conflict="#FBD9D5",
-    conflict_ink="#A81616",
+    wrong="#FBD9D5",
+    wrong_ink="#A81616",
 )
 
 DARK = Palette(
@@ -46,8 +46,8 @@ DARK = Palette(
     selected="#584A0C",
     same="#33436B",
     peer="#33302A",
-    conflict="#5A2320",
-    conflict_ink="#FFB0A8",
+    wrong="#5A2320",
+    wrong_ink="#FFB0A8",
 )
 
 
@@ -62,40 +62,38 @@ class CellLook:
 
 def cell_looks(game: Game, palette: Palette) -> dict[Cell, CellLook]:
     """Decide how every cell looks in the current state of the game."""
-    conflicts = game.conflicts  # Computed once: it scans the whole board.
     return {
-        (row, col): _cell_look(game, row, col, (row, col) in conflicts, palette)
+        (row, col): _cell_look(game, row, col, palette)
         for row in range(SIZE)
         for col in range(SIZE)
     }
 
 
-def _cell_look(game: Game, row: int, col: int, conflict: bool, palette: Palette) -> CellLook:
+def _cell_look(game: Game, row: int, col: int, palette: Palette) -> CellLook:
     digit = game.get(row, col)
     given = game.is_given(row, col)
-    if conflict:
-        color = palette.conflict_ink
+    wrong = game.is_wrong(row, col)
+    if wrong:
+        color = palette.wrong_ink
     else:
         color = palette.ink if given else palette.pen
     return CellLook(
         text=str(digit) if digit != EMPTY else "",
-        background=_background(game, row, col, conflict, palette),
+        background=_background(game, row, col, palette),
         color=color,
         bold=given,
-        underline=conflict,  # Conflicts must not depend on color alone.
+        underline=wrong,  # Mistakes must not depend on color alone.
     )
 
 
-def _background(game: Game, row: int, col: int, conflict: bool, palette: Palette) -> str:
+def _background(game: Game, row: int, col: int, palette: Palette) -> str:
     if game.selected == (row, col):
         return palette.selected
-    if conflict:
-        return palette.conflict
-    if game.selected is None:
-        return palette.cell
+    if game.is_wrong(row, col):
+        return palette.wrong
     digit = game.get(row, col)
-    if digit != EMPTY and digit == game.get(*game.selected):
+    if digit != EMPTY and digit == game.picked:
         return palette.same
-    if (row, col) in peers(*game.selected):
+    if game.selected is not None and (row, col) in peers(*game.selected):
         return palette.peer
     return palette.cell

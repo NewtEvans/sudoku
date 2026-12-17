@@ -5,15 +5,17 @@ import asyncio
 import flet as ft
 
 from sudoku.core.board import CELLS, SIZE, Board
-from sudoku.core.game import Game
+from sudoku.core.game import ERASER, Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
 from sudoku.ui.style import DARK, LIGHT, Palette, cell_looks
 
 _MARGIN = 12  # Around the whole screen.
 _GAP = 12  # Between the parts of the screen.
-_HEADER = 48
-_MIN_BUTTON, _MAX_BUTTON = 52, 68
+_HEADER = 52
+_MIN_BUTTON, _MAX_BUTTON = 56, 80  # The number pad.
+_CHOICE = 52  # Buttons in the dialog.
+_PAD_ROWS = 2
 _PAD_GAP = 8
 
 _THIN, _THICK = 1, 3  # Grid lines.
@@ -21,6 +23,7 @@ _LINES = 2 * BOX * _THIN + (BOX + 1) * _THICK
 _MIN_CELL, _MAX_CELL = 24, 56
 _MIN_CONTENT = 300  # What the header and the buttons need when the grid is small.
 
+_DIGITS = range(1, SIZE + 1)
 _ARROWS = {
     "Arrow Up": (-1, 0),
     "Arrow Down": (1, 0),
@@ -59,12 +62,8 @@ class SudokuApp:
 
     def _build(self) -> None:
         self._title = ft.Text("Sudoku", size=24, weight=ft.FontWeight.BOLD)
-        self._level = ft.Text(
-            key="difficulty",
-            size=14,
-            expand=True,
-            max_lines=1,
-            overflow=ft.TextOverflow.ELLIPSIS,
+        self._status = ft.Text(
+            key="status", size=14, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
         )
         self._new_game = ft.OutlinedButton(
             "New game",
@@ -75,11 +74,11 @@ class SudokuApp:
         )
         self._header = ft.Row(
             [
-                ft.Row(
-                    [self._title, self._level],
-                    spacing=10,
+                ft.Column(
+                    [self._title, self._status],
+                    spacing=0,
                     expand=True,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    alignment=ft.MainAxisAlignment.CENTER,
                 ),
                 self._new_game,
             ],
@@ -103,28 +102,16 @@ class SudokuApp:
             ),
         )
 
-        digits = [
-            ft.OutlinedButton(
-                str(digit),
-                key=f"digit-{digit}",
-                expand=True,
-                on_click=lambda _, digit=digit: self._enter(digit),
-            )
-            for digit in range(1, SIZE + 1)
-        ]
-        erase = ft.OutlinedButton(
-            "Erase", key="erase", expand=True, on_click=lambda _: self._erase()
+        self._left = {digit: ft.Text(key=f"left-{digit}", size=12) for digit in _DIGITS}
+        self._digit_buttons = {digit: self._build_digit(digit) for digit in _DIGITS}
+        self._erase_button = ft.OutlinedButton(
+            "Erase", key="erase", expand=True, on_click=lambda _: self._pick(ERASER)
         )
-        self._undo_button = ft.OutlinedButton(
-            "Undo", key="undo", expand=True, on_click=lambda _: self._undo()
-        )
-        self._pad_digits = digits
-        self._pad_actions = [erase, self._undo_button]
+        digits = list(self._digit_buttons.values())
         pad = ft.Column(
             [
                 ft.Row(digits[:5], spacing=_PAD_GAP),
-                ft.Row([*digits[5:], erase], spacing=_PAD_GAP),
-                ft.Row([self._undo_button]),
+                ft.Row([*digits[5:], self._erase_button], spacing=_PAD_GAP),
             ],
             spacing=_PAD_GAP,
         )
@@ -157,7 +144,23 @@ class SudokuApp:
             key=f"cell-{row}-{col}",
             content=ft.Text(),
             alignment=ft.Alignment.CENTER,
-            on_click=lambda _: self._select(row, col),
+            on_click=lambda _: self._tap(row, col),
+        )
+
+    def _build_digit(self, digit: int) -> ft.OutlinedButton:
+        return ft.OutlinedButton(
+            ft.Column(
+                [
+                    ft.Text(str(digit), size=24, style=ft.TextStyle(height=1.1)),
+                    self._left[digit],
+                ],
+                spacing=0,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            key=f"digit-{digit}",
+            expand=True,
+            on_click=lambda _: self._pick(digit),
         )
 
     def _build_box(self, top: int, left: int) -> ft.Container:
@@ -200,17 +203,25 @@ class SudokuApp:
         self._content.width = content_width
 
         self.page.bgcolor = palette.page
-        self._title.color = self._level.color = palette.ink
-        self._level.value = "Generating..." if self._busy else _name(self._difficulty)
-        for button in self._pad_digits:
-            button.style = _button_style(palette, text_size=22)
-        for button in [*self._pad_actions, self._new_game]:
-            button.style = _button_style(palette, text_size=15)
-        for button in [*self._pad_digits, *self._pad_actions]:
+        self._title.color = self._status.color = palette.ink
+        self._status.value = (
+            "Generating..."
+            if self._busy
+            else f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
+        )
+        self._new_game.style = _button_style(palette)
+        self._new_game.disabled = self._busy
+
+        for value, button in [*self._digit_buttons.items(), (ERASER, self._erase_button)]:
+            button.style = _button_style(palette, picked=value == self.game.picked)
             button.height = button_height
-        for button in [*self._pad_digits, *self._pad_actions, self._new_game]:
             button.disabled = self._busy
-        self._undo_button.disabled = self._busy or not self.game.can_undo
+        for digit, button in self._digit_buttons.items():
+            left = self.game.remaining(digit)
+            self._left[digit].value = str(left)
+            # A finished digit disappears but keeps its place in the row.
+            button.opacity = 1 if left else 0
+            button.disabled = self._busy or not left
         self.page.update()
 
     def _palette(self) -> Palette:
@@ -221,48 +232,51 @@ class SudokuApp:
         bars = self.page.media.padding  # Status bar, navigation bar and notch.
         width = int((self.page.width or 0) - bars.left - bars.right) - 2 * _MARGIN
         height = int((self.page.height or 0) - bars.top - bars.bottom) - 2 * _MARGIN
-        # What is left for the cells and the three rows of buttons.
-        free = height - _HEADER - 2 * _GAP - 2 * _PAD_GAP - _LINES
-        cell = min(width - _LINES, free - 3 * _MIN_BUTTON) // SIZE
+        # What is left for the cells and the number pad.
+        free = height - _HEADER - 2 * _GAP - (_PAD_ROWS - 1) * _PAD_GAP - _LINES
+        cell = min(width - _LINES, free - _PAD_ROWS * _MIN_BUTTON) // SIZE
         cell = max(_MIN_CELL, min(_MAX_CELL, cell))
-        button = max(_MIN_BUTTON, min(_MAX_BUTTON, (free - SIZE * cell) // 3))
+        button = max(_MIN_BUTTON, min(_MAX_BUTTON, (free - SIZE * cell) // _PAD_ROWS))
         content = max(SIZE * cell + _LINES, min(width, _MIN_CONTENT))
         return content, cell, button
 
     # Input.
 
-    def _select(self, row: int, col: int) -> None:
+    def _tap(self, row: int, col: int) -> None:
+        if self._busy or self.game.is_won:
+            return
+        self.game.tap(row, col)
+        self._refresh()
+        if self.game.is_won:
+            self._ask("Solved!")
+
+    def _pick(self, value: int) -> None:
+        if self._busy:
+            return
+        if value == ERASER:
+            self.game.pick_eraser()
+        else:
+            self.game.pick(value)
+        self._refresh()
+
+    def _move(self, rows: int, cols: int) -> None:
         if not self._busy:
-            self.game.select(row, col)
-            self._refresh()
-
-    def _enter(self, digit: int) -> None:
-        if not self._busy and self.game.enter(digit):
-            self._refresh()
-            if self.game.is_won:
-                self._ask("Solved!")
-
-    def _erase(self) -> None:
-        if not self._busy and self.game.erase():
-            self._refresh()
-
-    def _undo(self) -> None:
-        if not self._busy and self.game.undo():
+            self.game.select(*self._neighbor(rows, cols))
             self._refresh()
 
     def _on_key(self, event: ft.KeyboardEvent) -> None:
-        if self._dialog is not None:
+        if self._dialog is not None or event.ctrl or event.meta or event.alt:
             return
         key = event.key.removeprefix("Numpad ")
-        if event.ctrl or event.meta:
-            if key == "Z":
-                self._undo()
-        elif key in _ARROWS:
-            self._select(*self._neighbor(*_ARROWS[key]))
+        if key in _ARROWS:
+            self._move(*_ARROWS[key])
+        elif key in ("Enter", " "):
+            if self.game.selected is not None:
+                self._tap(*self.game.selected)
         elif key in ("0", "Backspace", "Delete"):
-            self._erase()
+            self._pick(ERASER)
         elif len(key) == 1 and key in "123456789":
-            self._enter(int(key))
+            self._pick(int(key))
 
     def _neighbor(self, rows: int, cols: int) -> Cell:
         if self.game.selected is None:
@@ -281,8 +295,8 @@ class SudokuApp:
             ft.OutlinedButton(
                 _name(difficulty),
                 key=f"choose-{difficulty.name.lower()}",
-                height=_MIN_BUTTON,
-                style=_button_style(palette, text_size=16),
+                height=_CHOICE,
+                style=_button_style(palette),
                 on_click=lambda _, difficulty=difficulty: self._choose(difficulty),
             )
             for difficulty in Difficulty
@@ -297,7 +311,16 @@ class SudokuApp:
         dialog = ft.AlertDialog(
             title=ft.Text(title, size=22, weight=ft.FontWeight.BOLD, color=palette.ink),
             content=ft.Column(
-                [ft.Text("Choose the next puzzle:", size=15, color=palette.ink), *choices, cancel],
+                [
+                    *(
+                        [ft.Text(_mistakes(self.game), key="result", size=15, color=palette.ink)]
+                        if self.game.is_won
+                        else []
+                    ),
+                    ft.Text("Choose the next puzzle:", size=15, color=palette.ink),
+                    *choices,
+                    cancel,
+                ],
                 width=240,
                 tight=True,
                 spacing=_PAD_GAP,
@@ -348,15 +371,19 @@ def _name(difficulty: Difficulty) -> str:
     return difficulty.name.capitalize()
 
 
-def _button_style(palette: Palette, text_size: int) -> ft.ButtonStyle:
+def _mistakes(game: Game) -> str:
+    return f"Mistakes: {game.mistakes}"
+
+
+def _button_style(palette: Palette, picked: bool = False) -> ft.ButtonStyle:
     return ft.ButtonStyle(
         color={
             ft.ControlState.DEFAULT: palette.ink,
             ft.ControlState.DISABLED: ft.Colors.with_opacity(0.4, palette.ink),
         },
-        bgcolor=palette.cell,
+        bgcolor=palette.selected if picked else palette.cell,
         side=ft.BorderSide(1, palette.line),
         shape=ft.RoundedRectangleBorder(radius=8),
         padding=ft.Padding.symmetric(horizontal=4),
-        text_style=ft.TextStyle(size=text_size, weight=ft.FontWeight.W_600),
+        text_style=ft.TextStyle(size=15, weight=ft.FontWeight.W_600),
     )

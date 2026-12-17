@@ -3,13 +3,11 @@
 from itertools import product
 
 import pytest
+from puzzles import PUZZLE
 
 from sudoku.core.board import Board
 from sudoku.core.game import Game
 from sudoku.ui.style import DARK, LIGHT, CellLook, Palette, cell_looks
-
-# Givens: 5 at (0, 0), 7 at (0, 8) and 5 at (4, 4).
-PUZZLE = "500000007" + "0" * 27 + "000050000" + "0" * 36
 
 
 @pytest.fixture
@@ -22,49 +20,55 @@ def look(game: Game, row: int, col: int) -> CellLook:
 
 
 def test_given_is_bold_ink_and_player_digit_is_pen(game: Game) -> None:
+    game.pick(4)
+    game.tap(0, 2)
+    game.pick(1)
     game.select(8, 8)
-    game.enter(1)
     assert look(game, 0, 0) == CellLook("5", LIGHT.cell, LIGHT.ink, bold=True, underline=False)
-    assert look(game, 8, 8).text == "1"
-    assert look(game, 8, 8).color == LIGHT.pen
-    assert not look(game, 8, 8).bold
+    assert look(game, 0, 2) == CellLook("4", LIGHT.cell, LIGHT.pen, bold=False, underline=False)
 
 
 def test_empty_cell_has_no_text(game: Game) -> None:
-    assert look(game, 5, 0) == CellLook("", LIGHT.cell, LIGHT.pen, bold=False, underline=False)
+    assert look(game, 0, 2) == CellLook("", LIGHT.cell, LIGHT.pen, bold=False, underline=False)
 
 
-def test_selection_highlights_row_column_and_box(game: Game) -> None:
-    game.select(4, 1)
+def test_current_cell_highlights_row_column_and_box(game: Game) -> None:
+    game.tap(4, 1)
     assert look(game, 4, 1).background == LIGHT.selected
     for cell in [(4, 8), (8, 1), (3, 2)]:
         assert look(game, *cell).background == LIGHT.peer
     assert look(game, 8, 8).background == LIGHT.cell
 
 
-def test_selection_highlights_the_same_digit(game: Game) -> None:
-    game.select(0, 0)
-    assert look(game, 4, 4).background == LIGHT.same
-    assert look(game, 0, 8).background == LIGHT.peer
+def test_picked_digit_is_highlighted_without_a_current_cell(game: Game) -> None:
+    game.pick(5)
+    assert look(game, 0, 0).background == LIGHT.same
+    assert look(game, 1, 5).background == LIGHT.same
+    assert look(game, 0, 1).background == LIGHT.cell
 
 
-def test_empty_selection_does_not_match_other_empty_cells(game: Game) -> None:
-    game.select(8, 8)
-    assert look(game, 5, 0).background == LIGHT.cell
+def test_eraser_highlights_no_digit(game: Game) -> None:
+    game.pick_eraser()
+    assert {cell.background for cell in cell_looks(game, LIGHT).values()} == {LIGHT.cell}
 
 
-def test_conflict_wins_over_highlights_but_not_over_selection(game: Game) -> None:
-    game.select(0, 4)
-    game.enter(5)
-    # (0, 0) is a peer with the same digit and (4, 4) has the same digit.
-    for cell in [(0, 0), (4, 4)]:
-        assert look(game, *cell).background == LIGHT.conflict
-        assert look(game, *cell).color == LIGHT.conflict_ink
-        assert look(game, *cell).underline
-    selected = look(game, 0, 4)
-    assert selected.background == LIGHT.selected
-    assert selected.color == LIGHT.conflict_ink
-    assert selected.underline
+def test_only_the_wrong_digit_turns_red(game: Game) -> None:
+    game.pick(5)
+    game.tap(0, 2)
+    game.select(8, 0)
+    wrong = look(game, 0, 2)
+    assert wrong == CellLook("5", LIGHT.wrong, LIGHT.wrong_ink, bold=False, underline=True)
+    # The given 5 in the same row is correct, so it keeps its ink.
+    assert look(game, 0, 0).color == LIGHT.ink
+    assert not look(game, 0, 0).underline
+
+
+def test_current_cell_stays_yellow_when_wrong(game: Game) -> None:
+    game.pick(5)
+    game.tap(0, 2)
+    assert look(game, 0, 2).background == LIGHT.selected
+    assert look(game, 0, 2).color == LIGHT.wrong_ink
+    assert look(game, 0, 2).underline
 
 
 def luminance(color: str) -> float:
@@ -81,7 +85,7 @@ def contrast(first: str, second: str) -> float:
 @pytest.mark.parametrize("palette", [LIGHT, DARK], ids=["light", "dark"])
 def test_digits_are_readable_on_every_background(palette: Palette) -> None:
     backgrounds = [palette.cell, palette.peer, palette.same, palette.selected]
-    pairs = list(product([palette.ink, palette.pen, palette.conflict_ink], backgrounds))
-    pairs += [(palette.conflict_ink, palette.conflict), (palette.ink, palette.page)]
+    pairs = list(product([palette.ink, palette.pen, palette.wrong_ink], backgrounds))
+    pairs += [(palette.wrong_ink, palette.wrong), (palette.ink, palette.page)]
     # 4.5 is the WCAG AA minimum for normal text.
     assert {pair: round(contrast(*pair), 2) for pair in pairs if contrast(*pair) < 4.5} == {}

@@ -90,6 +90,9 @@ class Screen:
     def text(self, row: int, col: int) -> str:
         return self.find(f"cell-{row}-{col}").content.value
 
+    def background(self, button: str) -> str:
+        return self.find(button).style.bgcolor
+
 
 @pytest.fixture
 def new_games(monkeypatch: pytest.MonkeyPatch) -> list[Difficulty]:
@@ -124,54 +127,79 @@ def test_starts_with_an_easy_game(screen: Screen, new_games: list[Difficulty]) -
     assert new_games == [Difficulty.EASY]
     assert screen.text(0, 0) == "5"
     assert screen.text(0, 2) == ""
-    assert screen.find("difficulty").value == "Easy"
+    assert screen.find("status").value == "Easy \u00b7 Mistakes: 0"
 
 
-def test_tap_a_cell_then_a_digit(screen: Screen) -> None:
-    screen.tap("cell-0-2")
-    assert screen.find("cell-0-2").bgcolor == LIGHT.selected
+def test_picked_digit_stays_picked_and_fills_cells(screen: Screen) -> None:
     screen.tap("digit-4")
-    assert screen.text(0, 2) == "4"
-
-
-def test_erase_and_undo(screen: Screen) -> None:
-    assert screen.find("undo").disabled
+    assert screen.background("digit-4") == LIGHT.selected
     screen.tap("cell-0-2")
+    screen.tap("cell-1-7")
+    assert screen.text(0, 2) == screen.text(1, 7) == "4"
+    assert screen.background("digit-4") == LIGHT.selected
+
+
+def test_tapping_a_digit_in_the_grid_picks_its_button(screen: Screen) -> None:
     screen.tap("digit-4")
-    assert not screen.find("undo").disabled
+    screen.tap("cell-0-0")
+    assert screen.background("digit-5") == LIGHT.selected
+    assert screen.background("digit-4") == LIGHT.cell
+
+
+def test_mistakes_are_counted_and_can_be_erased(screen: Screen) -> None:
+    screen.tap("digit-1")
+    screen.tap("cell-0-2")
+    assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
     screen.tap("erase")
+    assert screen.background("erase") == LIGHT.selected
+    screen.tap("cell-0-2")
     assert screen.text(0, 2) == ""
-    screen.tap("undo")
-    assert screen.text(0, 2) == "4"
-    screen.tap("undo")
-    assert screen.text(0, 2) == ""
-    assert screen.find("undo").disabled
+    assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
+
+
+def test_button_shows_how_many_digits_are_left(screen: Screen) -> None:
+    left = 9 - PUZZLE.count("4")
+    assert screen.find("left-4").value == str(left)
+    screen.tap("digit-4")
+    screen.tap("cell-0-2")
+    assert screen.find("left-4").value == str(left - 1)
+
+
+def test_finished_digit_leaves_a_gap(screen: Screen) -> None:
+    screen.tap("digit-5")
+    assert screen.find("digit-5").opacity == 1
+    for index, digit in enumerate(SOLUTION):
+        if digit == "5":
+            screen.tap("cell-{}-{}".format(*divmod(index, 9)))
+    button = screen.find("digit-5")
+    # Invisible and dead, but still there, so the other buttons do not move.
+    assert button.opacity == 0
+    assert button.disabled
+    assert button.visible
 
 
 class TestKeyboard:
-    @pytest.mark.parametrize("key", ["4", "Numpad 4"])
-    def test_digits(self, screen: Screen, key: str) -> None:
-        screen.tap("cell-0-2")
-        screen.press(key)
+    @pytest.mark.parametrize("pick", ["4", "Numpad 4"])
+    @pytest.mark.parametrize("place", ["Enter", "Numpad Enter", " "])
+    def test_pick_and_place(self, screen: Screen, pick: str, place: str) -> None:
+        screen.app.game.select(0, 2)
+        screen.press(pick)
+        assert screen.text(0, 2) == ""
+        screen.press(place)
         assert screen.text(0, 2) == "4"
 
     @pytest.mark.parametrize("key", ["Backspace", "Delete", "0", "Numpad 0"])
-    def test_erase(self, screen: Screen, key: str) -> None:
+    def test_pick_the_eraser(self, screen: Screen, key: str) -> None:
+        screen.tap("digit-1")
         screen.tap("cell-0-2")
-        screen.press("4")
         screen.press(key)
-        assert screen.text(0, 2) == ""
-
-    def test_ctrl_z_undoes_and_plain_z_does_not(self, screen: Screen) -> None:
-        screen.tap("cell-0-2")
-        screen.press("4")
-        screen.press("Z")
-        assert screen.text(0, 2) == "4"
-        screen.press("Z", ctrl=True)
+        assert screen.text(0, 2) == "1"
+        screen.press("Enter")
         assert screen.text(0, 2) == ""
 
     def test_arrows_move_and_stop_at_the_edge(self, screen: Screen) -> None:
-        screen.tap("cell-0-1")
+        screen.tap("digit-4")
+        screen.app.game.select(0, 1)
         for key, expected in [
             ("Arrow Left", (0, 0)),
             ("Arrow Left", (0, 0)),
@@ -181,34 +209,36 @@ class TestKeyboard:
         ]:
             screen.press(key)
             assert screen.app.game.selected == expected
+        assert screen.app.game.picked == 4  # Moving over a digit does not pick it.
 
     def test_first_arrow_selects_the_first_cell(self, screen: Screen) -> None:
+        screen.press("Enter")  # Nothing to tap yet.
         screen.press("Arrow Down")
         assert screen.app.game.selected == (0, 0)
 
     def test_other_keys_and_shortcuts_do_nothing(self, screen: Screen) -> None:
-        screen.tap("cell-0-2")
-        for key in ["A", "Enter", "F5", "Numpad Add"]:
+        for key in ["A", "Z", "F5", "Numpad Add"]:
             screen.press(key)
         screen.press("4", ctrl=True)
-        assert screen.text(0, 2) == ""
+        screen.press("Z", ctrl=True)
+        assert screen.app.game.picked is None
 
 
 class TestNewGame:
     def test_choosing_a_difficulty(self, screen: Screen, new_games: list[Difficulty]) -> None:
-        screen.tap("cell-0-2")
         screen.tap("digit-4")
+        screen.tap("cell-0-2")
         screen.tap("new-game")
         screen.tap("choose-hard")
         screen.page.run_tasks()
         assert new_games[1:] == [Difficulty.HARD]
         assert screen.page.dialogs == []
         assert screen.text(0, 2) == ""
-        assert screen.find("difficulty").value == "Hard"
+        assert screen.find("status").value == "Hard \u00b7 Mistakes: 0"
 
     def test_cancel_keeps_the_game(self, screen: Screen, new_games: list[Difficulty]) -> None:
-        screen.tap("cell-0-2")
         screen.tap("digit-4")
+        screen.tap("cell-0-2")
         screen.tap("new-game")
         screen.tap("cancel")
         assert screen.page.dialogs == []
@@ -216,13 +246,12 @@ class TestNewGame:
         assert screen.text(0, 2) == "4"
 
     def test_keys_do_not_reach_the_game_under_a_dialog(self, screen: Screen) -> None:
-        screen.tap("cell-0-2")
         screen.tap("new-game")
         screen.press("4")
-        assert screen.text(0, 2) == ""
+        assert screen.app.game.picked is None
         screen.tap("cancel")
         screen.press("4")
-        assert screen.text(0, 2) == "4"
+        assert screen.app.game.picked == 4
 
     def test_input_is_ignored_while_generating(
         self, screen: Screen, new_games: list[Difficulty]
@@ -238,6 +267,7 @@ class TestNewGame:
         screen.press("Arrow Down")
         screen.tap("digit-4")
         assert screen.app.game.selected is None
+        assert screen.app.game.picked is None
         screen.page.run_tasks()
         assert new_games[1:] == [Difficulty.MEDIUM]
         screen.tap("cell-0-2")
@@ -265,21 +295,19 @@ class TestNewGame:
 
 class TestWin:
     def test_last_digit_offers_a_new_game(self, almost_solved: Screen) -> None:
+        almost_solved.tap("digit-4")
         almost_solved.tap("cell-0-2")
-        almost_solved.tap("digit-5")
-        assert almost_solved.page.dialogs == []
-        almost_solved.press("4")
         [dialog] = almost_solved.page.dialogs
         assert dialog.title.value == "Solved!"
-        assert almost_solved.find("undo").disabled
+        assert almost_solved.find("result").value == "Mistakes: 0"
         almost_solved.tap("choose-easy")
         assert len(almost_solved.page.tasks) == 1
 
     def test_dialog_shows_only_once(self, almost_solved: Screen) -> None:
+        almost_solved.tap("digit-4")
         almost_solved.tap("cell-0-2")
-        almost_solved.tap("digit-4")
         almost_solved.tap("cancel")
-        almost_solved.tap("digit-4")
+        almost_solved.tap("cell-0-2")
         assert almost_solved.page.dialogs == []
 
 
@@ -300,9 +328,9 @@ class TestLayout:
         screen.page.width, screen.page.height = 360, 640
         screen.page.media.padding = ft.Padding.only(top=24, bottom=48)
         screen.page.on_media_change(None)  # type: ignore[attr-defined]
-        # Margins, header and gaps around the grid and three rows of buttons.
-        fixed = 2 * 12 + 48 + 2 * 12 + 2 * 8
-        used = fixed + screen.find("grid").height + 3 * screen.find("undo").height
+        # Margins, header and gaps around the grid and two rows of buttons.
+        fixed = 2 * 12 + 52 + 2 * 12 + 8
+        used = fixed + screen.find("grid").height + 2 * screen.find("digit-1").height
         assert used <= 640 - 24 - 48
 
     def test_side_insets_make_the_grid_narrower(self, screen: Screen) -> None:

@@ -9,8 +9,6 @@ from sudoku.core.generator import Difficulty, generate
 from sudoku.core.rules import Cell, is_solved
 from sudoku.core.solver import solve
 
-ERASER = EMPTY  # The value of Game.picked while the eraser is picked.
-
 
 class Game:
     """A puzzle being played digit first: pick a digit, then tap the cells it goes to."""
@@ -38,7 +36,7 @@ class Game:
 
     @property
     def picked(self) -> int | None:
-        """The digit to place next, ERASER, or None at the start."""
+        """The digit to place next, or None at the start."""
         return self._picked
 
     @property
@@ -74,26 +72,31 @@ class Game:
             raise ValueError(f"digit must be 1-{SIZE}, got {digit}")
         self._picked = digit
 
-    def pick_eraser(self) -> None:
-        self._picked = ERASER
-
     def select(self, row: int, col: int) -> None:
         """Move to a cell without changing it."""
         self._board.get(row, col)  # Raises for a cell outside the board.
         self._selected = (row, col)
 
     def tap(self, row: int, col: int) -> None:
-        """Use the picked digit or eraser on a cell.
+        """Place the picked digit in a cell.
 
         A correct digit is locked: tapping it picks that digit instead.
+        A mistake elsewhere is only selected, so that it can be erased.
+        Tapping it again replaces it.
         """
+        was_selected = self._selected == (row, col)
         self.select(row, col)
         value = self._board.get(row, col)
         if value != EMPTY and not self.is_wrong(row, col):
             self._picked = value
-        elif self._picked == ERASER:
-            self._board.set(row, col, EMPTY)
+        elif value != EMPTY and not was_selected:
+            return
         elif self._picked is not None and self.remaining(self._picked) > 0:
             self._board.set(row, col, self._picked)
             if self.is_wrong(row, col):
                 self._mistakes.add(((row, col), self._picked))
+
+    def erase(self) -> None:
+        """Clear the mistake in the current cell. Anything else there stays."""
+        if self._selected is not None and self.is_wrong(*self._selected):
+            self._board.set(*self._selected, EMPTY)

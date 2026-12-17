@@ -156,6 +156,14 @@ def test_picking_another_digit_shows_where_it_can_not_go(screen: Screen) -> None
     assert screen.background("digit-8") == LIGHT.selected
 
 
+def test_picking_a_digit_leaves_an_empty_cell(screen: Screen) -> None:
+    screen.tap("cell-0-2")
+    assert screen.background("cell-0-2") == LIGHT.selected
+    screen.tap("digit-4")
+    assert screen.background("cell-0-2") != LIGHT.selected
+    assert screen.background("cell-4-0") == LIGHT.same
+
+
 def test_one_click_erases_the_mistake_and_keeps_the_digit(screen: Screen) -> None:
     screen.tap("digit-1")
     screen.tap("cell-0-2")
@@ -280,6 +288,15 @@ class TestKeyboard:
         screen.press(key)
         assert screen.text(0, 2) == ""
         assert screen.app.game.picked == 1
+
+    def test_digit_key_keeps_the_cell_to_play_in(self, screen: Screen) -> None:
+        screen.tap("cell-0-2")
+        screen.press("1")
+        assert screen.background("cell-0-2") == LIGHT.selected
+        screen.press("Enter")
+        screen.press("4")
+        screen.press("Enter")
+        assert screen.text(0, 2) == "4"
 
     def test_arrows_move_and_stop_at_the_edge(self, screen: Screen) -> None:
         screen.tap("digit-4")

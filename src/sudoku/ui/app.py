@@ -261,9 +261,9 @@ class SudokuApp:
             self._win_shown = True
             self._ask("Solved!")
 
-    def _pick(self, digit: int) -> None:
+    def _pick(self, digit: int, keep_cell: bool = False) -> None:
         if not self._busy:
-            self.game.pick(digit)
+            self.game.pick(digit, keep_cell)
             self._refresh()
 
     def _erase(self) -> None:
@@ -290,7 +290,7 @@ class SudokuApp:
         elif key == "N":
             self._ask_new_game()
         elif len(key) == 1 and key in "123456789":
-            self._pick(int(key))
+            self._pick(int(key), keep_cell=True)  # Enter plays in the current cell.
 
     def _neighbor(self, rows: int, cols: int) -> Cell:
         if self.game.position is None:

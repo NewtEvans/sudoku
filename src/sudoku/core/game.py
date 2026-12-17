@@ -32,7 +32,7 @@ class Game:
 
     @property
     def selected(self) -> Cell | None:
-        """The current cell, or None at the start and after leaving a correct digit."""
+        """The current cell, or None at the start and after picking a digit."""
         return self._selected
 
     @property
@@ -72,18 +72,18 @@ class Game:
             for col in range(SIZE)
         )
 
-    def pick(self, digit: int) -> None:
+    def pick(self, digit: int, keep_cell: bool = False) -> None:
         """Pick a digit 1-9. It stays picked until another one is.
 
-        Leaves the current cell if it holds another correct digit: nothing can be
-        played there. An empty cell or a mistake stays current.
+        Leaves the current cell. With keep_cell, an empty cell or a mistake stays
+        current, so that the digit can be played there.
         """
         if not 1 <= digit <= SIZE:
             raise ValueError(f"digit must be 1-{SIZE}, got {digit}")
         self._picked = digit
         if self._selected is not None:
-            value = self._board.get(*self._selected)
-            if value not in (EMPTY, digit) and not self.is_wrong(*self._selected):
+            playable = self._board.get(*self._selected) == EMPTY or self.is_wrong(*self._selected)
+            if not (keep_cell and playable):
                 self._selected = None
 
     def select(self, row: int, col: int) -> None:

@@ -236,12 +236,76 @@ class TestRemaining:
             if digit == "5":
                 game.tap(*divmod(index, 9))
         assert game.remaining(5) == 0
+        game.pick(5)
         game.tap(*CELL)
         assert game.get(*CELL) == 0
         assert game.mistakes == 0
         game.pick(4)
         game.tap(0, 0)
         assert game.picked == 5
+
+
+class TestNextDigit:
+    """Finishing a digit picks the next one that is not finished."""
+
+    @staticmethod
+    def without(*cells: tuple[int, int]) -> Game:
+        """Start with the solution, only the given cells are empty."""
+        empty = {row * 9 + col for row, col in cells}
+        return Game(
+            Board.from_string("".join("0" if i in empty else d for i, d in enumerate(SOLUTION)))
+        )
+
+    def test_last_one_picks_the_next_digit(self) -> None:
+        game = self.without((0, 2), (0, 0))  # 4 and 5
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.picked == 5
+        assert game.selected is None
+        assert game.position == (0, 2)
+
+    def test_earlier_ones_keep_the_digit(self) -> None:
+        game = self.without((0, 2), (1, 7), (0, 0))  # 4, 4 and 5
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.picked == 4
+        assert game.selected == (0, 2)
+
+    def test_skips_finished_digits(self) -> None:
+        game = self.without((0, 2), (0, 5))  # 4 and 8
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.picked == 8
+
+    def test_goes_from_9_back_to_1(self) -> None:
+        game = self.without((0, 6), (0, 7))  # 9 and 1
+        game.pick(9)
+        game.tap(0, 6)
+        assert game.picked == 1
+
+    def test_fixing_the_last_mistake_moves_on(self) -> None:
+        game = self.without((0, 2), (0, 0))  # 4 and 5
+        game.pick(5)
+        game.tap(0, 2)
+        assert game.picked == 5  # A mistake finishes nothing.
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.picked == 5
+        assert game.mistakes == 1
+
+    def test_winning_keeps_the_digit(self) -> None:
+        game = self.without((0, 2))
+        game.pick(4)
+        game.tap(0, 2)
+        assert game.is_won
+        assert game.picked == 4
+        assert game.selected == (0, 2)
+
+    def test_tapping_a_finished_digit_only_picks_it(self) -> None:
+        game = self.without((0, 2))
+        game.tap(0, 0)
+        assert game.picked == 5
+        assert game.selected == (0, 0)
 
 
 class TestWin:

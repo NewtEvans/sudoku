@@ -188,6 +188,81 @@ def test_finished_digit_leaves_a_gap(screen: Screen) -> None:
     assert button.visible
 
 
+def test_finishing_a_digit_moves_on_to_the_next_one(screen: Screen) -> None:
+    screen.tap("digit-5")
+    for index, digit in enumerate(SOLUTION):
+        if digit == "5" and PUZZLE[index] == "0":
+            assert screen.background("digit-5") == LIGHT.selected
+            last = "cell-{}-{}".format(*divmod(index, 9))
+            screen.tap(last)
+    assert screen.background("digit-6") == LIGHT.selected
+    assert screen.background("cell-1-0") == LIGHT.same  # A given 6.
+    assert screen.background(last) != LIGHT.selected
+
+
+class TestDoubleTap:
+    """(0, 2) needs the last 4. Placing it moves on to 5, which is missing at (0, 0)."""
+
+    @pytest.fixture
+    def clock(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(app_module, "monotonic", lambda: clock.now)
+        return clock
+
+    @pytest.fixture
+    def screen(self, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Screen:
+        game = Game(Board.from_string("030" + SOLUTION[3:]))
+        monkeypatch.setattr(app_module.Game, "new", lambda difficulty: game)
+        screen = Screen(FakePage())
+        screen.page.run_tasks()
+        screen.tap("digit-4")
+        screen.tap("cell-0-2")
+        assert screen.app.game.picked == 5
+        return screen
+
+    def test_does_not_go_back_to_the_finished_digit(
+        self, screen: Screen, clock: SimpleNamespace
+    ) -> None:
+        clock.now += 0.2
+        screen.tap("cell-0-2")
+        assert screen.app.game.picked == 5
+        assert screen.app.game.selected is None
+
+    def test_a_burst_of_taps_counts_as_one(self, screen: Screen, clock: SimpleNamespace) -> None:
+        for _ in range(4):
+            clock.now += 0.3
+            screen.tap("cell-0-2")
+        assert screen.app.game.picked == 5
+
+    def test_slow_redraw_does_not_use_up_the_time(
+        self, screen: Screen, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def slow_update() -> None:
+            clock.now += 1
+
+        game = Game(Board.from_string("030" + SOLUTION[3:]))
+        screen.app.game = game
+        clock.now += 1  # Long after the tap in the fixture.
+        screen.press("4")
+        monkeypatch.setattr(screen.page, "update", slow_update)
+        screen.tap("cell-0-2")
+        assert game.picked == 5
+        screen.tap("cell-0-2")  # Was waiting for the redraw to end.
+        assert game.picked == 5
+
+    def test_later_tap_picks_the_finished_digit(
+        self, screen: Screen, clock: SimpleNamespace
+    ) -> None:
+        clock.now += 1
+        screen.tap("cell-0-2")
+        assert screen.app.game.picked == 4
+        assert screen.app.game.selected == (0, 2)
+
+    def test_quick_tap_on_another_cell_works(self, screen: Screen) -> None:
+        screen.tap("cell-0-0")
+        assert screen.text(0, 0) == "5"
+
+
 class TestKeyboard:
     @pytest.mark.parametrize("pick", ["4", "Numpad 4"])
     @pytest.mark.parametrize("place", ["Enter", "Numpad Enter", " "])

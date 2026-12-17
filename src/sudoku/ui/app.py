@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from time import monotonic
 
 import flet as ft
 
@@ -23,6 +24,8 @@ _THIN, _THICK = 1, 3  # Grid lines.
 _LINES = 2 * BOX * _THIN + (BOX + 1) * _THICK
 _MIN_CELL, _MAX_CELL = 24, 56
 _MIN_CONTENT = 300  # What the header and the buttons need when the grid is small.
+
+_DOUBLE_TAP = 0.4  # Seconds.
 
 _DIGITS = range(1, SIZE + 1)
 _ARROWS = {
@@ -52,6 +55,7 @@ class SudokuApp:
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
         self._win_shown = False
+        self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
 
         self._build()
         page.on_resize = lambda _: self._refresh()
@@ -231,10 +235,26 @@ class SudokuApp:
     def _tap(self, row: int, col: int) -> None:
         if self._busy or self.game.is_won:
             return
+        if self._is_double_tap((row, col)):
+            self._finished = (row, col), monotonic()  # More taps may follow.
+            return
         self.game.tap(row, col)
         self._refresh()
+        # The game leaves the cell only when it moves on to the next digit.
+        # Timed after the redraw, because a quick second tap waits for it.
+        self._finished = ((row, col), monotonic()) if self.game.selected is None else None
         if self.game.is_won:
             self._show_win()
+
+    def _is_double_tap(self, cell: Cell) -> bool:
+        """Tell whether this repeats the tap that finished a digit.
+
+        It would pick the finished digit again.
+        """
+        if self._finished is None:
+            return False
+        finished_cell, when = self._finished
+        return cell == finished_cell and monotonic() - when < _DOUBLE_TAP
 
     def _show_win(self) -> None:
         if self._dialog is None:

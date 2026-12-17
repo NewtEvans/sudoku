@@ -97,6 +97,7 @@ class Game:
         A correct digit is locked: tapping it picks that digit instead.
         A mistake elsewhere is only selected, so that it can be erased.
         Tapping it again replaces it.
+        Placing the last one of a digit picks the next digit and leaves the cell.
         """
         was_selected = self._selected == (row, col)
         self.select(row, col)
@@ -109,6 +110,15 @@ class Game:
             self._board.set(row, col, self._picked)
             if self.is_wrong(row, col):
                 self._mistakes.add(((row, col), self._picked))
+            elif self.remaining(self._picked) == 0:
+                self._pick_next(self._picked)
+
+    def _pick_next(self, finished: int) -> None:
+        """Pick the next digit that still has cells to fill. After 9 comes 1."""
+        for digit in [*range(finished + 1, SIZE + 1), *range(1, finished)]:
+            if self.remaining(digit) > 0:
+                self.pick(digit)
+                return
 
     def erase(self) -> None:
         """Clear the mistake in the current cell. Anything else there stays."""

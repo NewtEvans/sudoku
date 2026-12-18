@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from time import monotonic
 
 import flet as ft
@@ -12,7 +13,7 @@ from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
 from sudoku.core.save import to_text
 from sudoku.ui.settings import Store, load_game, load_theme, save_game, save_theme
-from sudoku.ui.style import THEMES, Palette, cell_looks
+from sudoku.ui.style import THEMES, CellLook, Palette, cell_looks
 
 _MARGIN = 12  # Around the whole screen.
 _GAP = 12  # Between the parts of the screen.
@@ -20,6 +21,7 @@ _HEADER = 52
 _MIN_BUTTON, _MAX_BUTTON = 56, 80  # The number pad.
 _CHOICE = 52  # Buttons in the dialog.
 _PAD_ROWS = 2
+_PAD_COLUMNS = 6
 _PAD_GAP = 8
 
 _THIN, _THICK = 1, 3  # Grid lines.
@@ -65,6 +67,7 @@ class SudokuApp:
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
         self._win_shown = False
+        self._noting = False  # Taps write notes instead of digits.
         self._store = store
         self._unsaved: str | None = None  # The latest game that waits to be stored.
         self._saving = False
@@ -76,6 +79,7 @@ class SudokuApp:
         self._counted_at = monotonic()  # Up to when the time has been added to the game.
         self._theme = theme  # A key of THEMES.
         self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
+        self._erased: tuple[Cell, float] | None = None  # Where and when a mistake was erased.
 
         self._build()
         page.on_resize = lambda _: self._refresh()
@@ -161,11 +165,21 @@ class SudokuApp:
 
         self._left = {digit: ft.Text(key=f"left-{digit}", size=12) for digit in _DIGITS}
         self._digit_buttons = {digit: self._build_digit(digit) for digit in _DIGITS}
-        self._erase_button = _button("erase", ft.Text("Erase", size=15), self._erase, expand=True)
+        self._erase_button = _button("erase", ft.Text("Erase", size=15), self._erase)
+        self._notes_button = _button(
+            "notes",
+            ft.Column(
+                [ft.Icon(ft.Icons.EDIT_OUTLINED, size=22), ft.Text("Notes", size=12)],
+                spacing=2,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            self._toggle_notes,
+        )
         digits = list(self._digit_buttons.values())
         pad = ft.Column(
             [
-                ft.Row(digits[:5], spacing=_PAD_GAP),
+                ft.Row([*digits[:5], self._notes_button], spacing=_PAD_GAP),
                 ft.Row([*digits[5:], self._erase_button], spacing=_PAD_GAP),
             ],
             spacing=_PAD_GAP,
@@ -209,7 +223,7 @@ class SudokuApp:
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         )
-        return _button(f"digit-{digit}", content, lambda: self._pick(digit), expand=True)
+        return _button(f"digit-{digit}", content, lambda: self._pick(digit))
 
     def _build_box(self, top: int, left: int) -> ft.Container:
         return ft.Container(
@@ -236,6 +250,10 @@ class SudokuApp:
             container.width = container.height = cell_size
             container.bgcolor = look.background
             container.content.value = look.text
+            container.content.spans = self._note_spans(look, cell_size) if look.notes else []
+            container.content.semantics_label = (
+                f"Notes: {' '.join(map(str, sorted(look.notes)))}" if look.notes else None
+            )
             container.content.style = ft.TextStyle(
                 size=round(cell_size * 0.58),
                 height=1,
@@ -263,16 +281,39 @@ class SudokuApp:
         )
         for button in (self._new_game, self._gear, self._erase_button):
             _paint(button, palette, disabled=self._busy)
-        self._erase_button.height = button_height
+        _paint(self._notes_button, palette, disabled=self._busy, picked=self._noting)
+        self._erase_button.height = self._notes_button.height = button_height
+        button_width = (content_width - (_PAD_COLUMNS - 1) * _PAD_GAP) / _PAD_COLUMNS
+        self._notes_button.width = button_width
+        self._erase_button.width = 2 * button_width + _PAD_GAP
         for digit, button in self._digit_buttons.items():
             _paint(button, palette, disabled=self._busy, picked=digit == self.game.picked)
-            button.height = button_height
+            button.width, button.height = button_width, button_height
             left = self.game.remaining(digit)
             self._left[digit].value = str(left)
             # A finished digit disappears but keeps its place in the row.
             if not left:
                 button.opacity, button.disabled = 0, True
         self.page.update()
+
+    def _note_spans(self, look: CellLook, cell_size: int) -> list[ft.TextSpan]:
+        """Draw the notes as three rows of three. Missing ones are there, but transparent."""
+        palette = self._palette()
+        hidden = ft.TextStyle(size=cell_size * 0.27, height=1.1, color=ft.Colors.TRANSPARENT)
+        spans = []
+        for digit in _DIGITS:
+            style = hidden
+            if digit in look.notes:
+                picked = digit == self.game.picked
+                style = replace(
+                    hidden,
+                    color=palette.pen if picked else palette.ink,
+                    bgcolor=palette.same if picked else None,
+                )
+            spans.append(ft.TextSpan(str(digit), style))
+            if digit < SIZE:
+                spans.append(ft.TextSpan("\n" if digit % BOX == 0 else "  ", hidden))
+        return spans
 
     def _palette(self) -> Palette:
         return THEMES[self._theme].palette
@@ -379,11 +420,16 @@ class SudokuApp:
     def _tap(self, row: int, col: int) -> None:
         if self._busy or self.game.is_won:
             return
-        if self._is_double_tap((row, col)):
+        if self._is_repeated((row, col), self._finished):
+            # It would pick the finished digit again.
             self._finished = (row, col), monotonic()  # More taps may follow.
             return
         self._count_time()  # This may be the last digit.
-        self.game.tap(row, col)
+        self._erased = None
+        if self._noting:
+            self.game.note(row, col)
+        else:
+            self.game.tap(row, col)
         self._changed()
         # The game leaves the cell only when it moves on to the next digit.
         # Timed after the redraw, because a quick second tap waits for it.
@@ -391,15 +437,9 @@ class SudokuApp:
         if self.game.is_won:
             self._show_win()
 
-    def _is_double_tap(self, cell: Cell) -> bool:
-        """Tell whether this repeats the tap that finished a digit.
-
-        It would pick the finished digit again.
-        """
-        if self._finished is None:
-            return False
-        finished_cell, when = self._finished
-        return cell == finished_cell and monotonic() - when < _DOUBLE_TAP
+    def _is_repeated(self, cell: Cell, last: tuple[Cell, float] | None) -> bool:
+        """Tell whether this follows the last action in the same cell too soon to be meant."""
+        return last is not None and last[0] == cell and monotonic() - last[1] < _DOUBLE_TAP
 
     def _show_win(self) -> None:
         if self._dialog is None:
@@ -411,10 +451,26 @@ class SudokuApp:
             self.game.pick(digit, keep_cell)
             self._changed()
 
-    def _erase(self) -> None:
+    def _toggle_notes(self) -> None:
         if not self._busy:
-            self.game.erase()
-            self._changed()
+            self._noting = not self._noting
+            self._refresh()
+
+    def _erase(self) -> None:
+        if self._busy:
+            return
+        self._set_visible(True)
+        cell = self.game.selected
+        if cell is None:
+            return
+        if self._is_repeated(cell, self._erased):
+            # A double click on a mistake must not clear the notes under it as well.
+            self._erased = cell, monotonic()
+            return
+        wrong = self.game.is_wrong(*cell)
+        self.game.erase()
+        self._changed()
+        self._erased = (cell, monotonic()) if wrong else None
 
     def _move(self, rows: int, cols: int) -> None:
         if not self._busy:
@@ -435,6 +491,8 @@ class SudokuApp:
             self._erase()
         elif key == "N":
             self._ask_new_game()
+        elif key == "P":
+            self._toggle_notes()
         elif key == "S":
             self._ask_settings()
         elif len(key) == 1 and key in "123456789":
@@ -586,7 +644,7 @@ class SudokuApp:
             # stays on the event loop: two threads must not redraw at the same time.
             self.game = await asyncio.to_thread(Game.new, difficulty)
             self._difficulty = difficulty
-            self._win_shown = False
+            self._win_shown = self._noting = False
             self._is_stored, self._saved_seconds = False, 0.0
             if save:
                 self._save()
@@ -610,9 +668,7 @@ def _mistakes(game: Game) -> str:
     return f"Mistakes: {game.mistakes}"
 
 
-def _button(
-    key: str, content: ft.Control, on_click: Callable[[], None], expand: bool = False
-) -> ft.Container:
+def _button(key: str, content: ft.Control, on_click: Callable[[], None]) -> ft.Container:
     """Build a button for the game screen.
 
     Not a Flet button, because those take keyboard focus: Enter would press the
@@ -621,7 +677,6 @@ def _button(
     return ft.Container(
         content,
         key=key,
-        expand=expand,
         alignment=ft.Alignment.CENTER,
         border_radius=8,
         on_click=lambda _: on_click(),

@@ -20,13 +20,13 @@ def look(game: Game, row: int, col: int) -> CellLook:
     return cell_looks(game, LIGHT)[row, col]
 
 
-def test_given_is_bold_ink_and_player_digit_is_pen(game: Game) -> None:
+def test_correct_digits_are_bold_and_the_player_ones_are_pen(game: Game) -> None:
     game.pick(4)
     game.tap(0, 2)
     game.pick(1)
     game.select(8, 8)
     assert look(game, 0, 0) == CellLook("5", LIGHT.cell, LIGHT.ink, bold=True, underline=False)
-    assert look(game, 0, 2) == CellLook("4", LIGHT.cell, LIGHT.pen, bold=False, underline=False)
+    assert look(game, 0, 2) == CellLook("4", LIGHT.cell, LIGHT.pen, bold=True, underline=False)
 
 
 def test_empty_cell_has_no_text(game: Game) -> None:

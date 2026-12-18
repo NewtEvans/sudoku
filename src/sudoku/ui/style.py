@@ -235,7 +235,7 @@ def _cell_look(
         text=str(digit) if digit != EMPTY else "",
         background=_background(game, row, col, palette, paths),
         color=color,
-        bold=given,
+        bold=digit != EMPTY and not wrong,
         underline=wrong,  # Mistakes must not depend on color alone.
     )
 

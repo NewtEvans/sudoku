@@ -8,7 +8,7 @@ from puzzles import PUZZLE
 from sudoku.core.board import Board
 from sudoku.core.game import Game
 from sudoku.core.rules import peers
-from sudoku.ui.style import DARK, LIGHT, CellLook, Palette, cell_looks
+from sudoku.ui.style import LIGHT, THEMES, CellLook, Palette, cell_looks
 
 
 @pytest.fixture
@@ -110,10 +110,37 @@ def contrast(first: str, second: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
-@pytest.mark.parametrize("palette", [LIGHT, DARK], ids=["light", "dark"])
+ALL_PALETTES = [
+    pytest.param(palette, id=f"{theme.name}-{mode}")
+    for theme in THEMES.values()
+    for mode, palette in [("light", theme.light), ("dark", theme.dark)]
+]
+
+
+@pytest.mark.parametrize("palette", ALL_PALETTES)
 def test_digits_are_readable_on_every_background(palette: Palette) -> None:
     backgrounds = [palette.cell, palette.peer, palette.same, palette.selected]
     pairs = list(product([palette.ink, palette.pen, palette.wrong_ink], backgrounds))
     pairs += [(palette.wrong_ink, palette.wrong), (palette.ink, palette.page)]
     # 4.5 is the WCAG AA minimum for normal text.
     assert {pair: round(contrast(*pair), 2) for pair in pairs if contrast(*pair) < 4.5} == {}
+
+
+@pytest.mark.parametrize("palette", ALL_PALETTES)
+def test_every_highlight_has_its_own_color(palette: Palette) -> None:
+    highlights = [palette.cell, palette.peer, palette.same, palette.selected, palette.wrong]
+    assert len(set(highlights)) == len(highlights)
+
+
+@pytest.mark.parametrize("palette", ALL_PALETTES)
+def test_mistakes_are_red(palette: Palette) -> None:
+    for color, ratio in [(palette.wrong_ink, 1.3), (palette.wrong, 1.1)]:
+        red, green, blue = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+        assert red > ratio * max(green, blue)
+
+
+def test_themes_are_named_and_light_is_lighter_than_dark() -> None:
+    names = [theme.name for theme in THEMES.values()]
+    assert names == ["Paper", "Ocean", "Forest", "Rose", "High contrast"]
+    for theme in THEMES.values():
+        assert luminance(theme.light.page) > 0.5 > 0.1 > luminance(theme.dark.page)

@@ -12,3 +12,6 @@ __pycache__/
 # Build output
 build/
 dist/
+
+# Claude files
+handoff.md

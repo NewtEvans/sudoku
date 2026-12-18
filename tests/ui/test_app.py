@@ -15,7 +15,8 @@ from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.ui import app as app_module
 from sudoku.ui.app import SudokuApp
-from sudoku.ui.style import DARK, LIGHT
+from sudoku.ui.settings import Look
+from sudoku.ui.style import LIGHT, THEMES
 
 ALMOST_SOLVED = SOLUTION[:2] + "0" + SOLUTION[3:]  # (0, 2) needs a 4.
 
@@ -25,7 +26,7 @@ class FakePage:
 
     def __init__(self) -> None:
         self.width, self.height = 412.0, 915.0
-        self.platform_brightness = ft.Brightness.LIGHT
+        self.platform_brightness = ft.Brightness.DARK  # Must not matter.
         self.window = SimpleNamespace()
         self.controls: list[ft.Control] = []
         self.dialogs: list[ft.AlertDialog] = []
@@ -68,9 +69,15 @@ def walk(control: Any) -> Iterator[ft.Control]:
 class Screen:
     """Finds controls by key and uses them the way a player would."""
 
-    def __init__(self, page: FakePage) -> None:
+    def __init__(self, page: FakePage, look: Look | None = None) -> None:
         self.page = page
-        self.app = SudokuApp(page)  # type: ignore[arg-type]
+        self.saved: list[Any] = []
+        store = SimpleNamespace(set=self._save)
+        self.app = SudokuApp(page, store, look or Look())  # type: ignore[arg-type]
+
+    async def _save(self, key: str, value: Any) -> bool:
+        self.saved.append(value)
+        return True
 
     def find(self, key: str) -> Any:
         places = [*self.page.controls, *self.page.dialogs[-1:]]
@@ -82,6 +89,15 @@ class Screen:
         control = self.find(key)
         if not control.disabled:
             control.on_click(None)
+
+    def choose(self, theme: str | None = None, mode: str | None = None) -> None:
+        """Change the settings while their dialog is open, like Flet does it."""
+        if theme is not None:
+            self.find("theme").value = theme
+            self.find("theme").on_select(None)
+        if mode is not None:
+            self.find("mode").selected = [mode]
+            self.find("mode").on_change(None)
 
     def press(self, key: str, ctrl: bool = False) -> None:
         event = SimpleNamespace(key=key, ctrl=ctrl, alt=False, meta=False, shift=False)
@@ -333,7 +349,7 @@ class TestKeyboard:
     def test_no_button_on_the_game_screen_takes_keyboard_focus(self, screen: Screen) -> None:
         # Enter would press a focused button and play in the grid at the same time.
         # A Container without ink is not focusable; Flet buttons always are.
-        for key in ["new-game", "erase", *(f"digit-{digit}" for digit in range(1, 10))]:
+        for key in ["new-game", "settings", "erase", *(f"digit-{digit}" for digit in range(1, 10))]:
             button = screen.find(key)
             assert isinstance(button, ft.Container)
             assert not button.ink
@@ -478,8 +494,80 @@ class TestLayout:
         assert screen.find("grid").width < 300
         assert screen.find("content").width == 300
 
-    def test_follows_the_system_brightness(self, screen: Screen) -> None:
-        assert screen.find("cell-8-0").bgcolor == LIGHT.cell
-        screen.page.platform_brightness = ft.Brightness.DARK
-        screen.page.on_platform_brightness_change(None)  # type: ignore[attr-defined]
-        assert screen.find("cell-8-0").bgcolor == DARK.cell
+
+class TestSettings:
+    def test_starts_with_light_paper(self, screen: Screen) -> None:
+        assert screen.page.bgcolor == THEMES["paper"].light.page
+        screen.tap("settings")
+        assert screen.find("theme").value == "paper"
+        assert screen.find("mode").selected == ["light"]
+
+    def test_dropdown_lists_every_theme(self, screen: Screen) -> None:
+        screen.tap("settings")
+        options = [(option.key, option.text) for option in screen.find("theme").options]
+        assert options == [(key, theme.name) for key, theme in THEMES.items()]
+
+    @pytest.mark.parametrize("key", THEMES)
+    def test_change_shows_at_once(self, screen: Screen, key: str) -> None:
+        screen.tap("settings")
+        screen.choose(theme=key)
+        dialog = screen.page.dialogs[0]
+        assert screen.page.bgcolor == dialog.bgcolor == THEMES[key].light.page
+        assert screen.page.theme_mode == ft.ThemeMode.LIGHT
+        screen.choose(mode="dark")
+        assert screen.page.bgcolor == dialog.bgcolor == THEMES[key].dark.page
+        assert screen.find("cell-8-0").bgcolor == THEMES[key].dark.cell
+        assert dialog.title.color == THEMES[key].dark.ink
+        assert screen.page.theme_mode == ft.ThemeMode.DARK
+        screen.choose(mode="light")
+        assert screen.page.bgcolor == THEMES[key].light.page
+
+    def test_game_goes_on_after_a_change(self, screen: Screen, new_games: list[Difficulty]) -> None:
+        screen.tap("digit-1")
+        screen.tap("cell-0-2")
+        game = screen.app.game
+        screen.tap("settings")
+        screen.choose(theme="ocean", mode="dark")
+        screen.press("4")  # Keys do not reach the game under the dialog.
+        screen.tap("close")
+        assert screen.page.dialogs == []
+        assert screen.app.game is game
+        assert new_games == [Difficulty.EASY]
+        assert (game.picked, game.selected, game.mistakes) == (1, (0, 2), 1)
+        screen.press("4")
+        assert game.picked == 4
+
+    def test_starts_with_the_saved_look(self, new_games: list[Difficulty]) -> None:
+        screen = Screen(FakePage(), Look("forest", dark=True))
+        assert screen.page.bgcolor == THEMES["forest"].dark.page
+        screen.page.run_tasks()
+        screen.tap("settings")
+        assert screen.find("theme").value == "forest"
+        assert screen.find("mode").selected == ["dark"]
+
+    def test_every_change_is_saved(self, screen: Screen) -> None:
+        screen.tap("settings")
+        screen.page.run_tasks()
+        assert screen.saved == []
+        screen.choose(theme="ocean", mode="dark")
+        screen.page.run_tasks()
+        assert screen.saved == [["ocean", "light"], ["ocean", "dark"]]
+
+    def test_next_dialogs_use_the_chosen_theme(self, screen: Screen) -> None:
+        screen.press("S")
+        screen.choose(theme="rose", mode="dark")
+        screen.tap("close")
+        screen.tap("settings")
+        assert screen.find("theme").value == "rose"
+        assert screen.find("mode").selected == ["dark"]
+        screen.tap("close")
+        screen.tap("new-game")
+        assert screen.page.dialogs[0].bgcolor == THEMES["rose"].dark.page
+
+    def test_does_not_open_while_generating_or_over_a_dialog(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        screen.press("S")
+        assert len(screen.page.dialogs) == 1
+        screen.tap("choose-easy")
+        screen.tap("settings")
+        assert screen.page.dialogs == []

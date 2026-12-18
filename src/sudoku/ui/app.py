@@ -10,7 +10,8 @@ from sudoku.core.board import CELLS, SIZE, Board
 from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
-from sudoku.ui.style import DARK, LIGHT, Palette, cell_looks
+from sudoku.ui.settings import Look, Store, load_look, save_look
+from sudoku.ui.style import THEMES, Palette, cell_looks
 
 _MARGIN = 12  # Around the whole screen.
 _GAP = 12  # Between the parts of the screen.
@@ -36,11 +37,13 @@ _ARROWS = {
 }
 
 
-def main(page: ft.Page) -> None:
+async def main(page: ft.Page) -> None:
     page.title = "Sudoku"
     page.window.width, page.window.height = 440, 820
     page.window.min_width, page.window.min_height = 340, 600
-    SudokuApp(page)
+    store = ft.SharedPreferences()
+    # Loaded before anything is drawn, so that the default colors do not flash.
+    SudokuApp(page, store, await load_look(store))
 
 
 def run() -> None:
@@ -48,19 +51,20 @@ def run() -> None:
 
 
 class SudokuApp:
-    def __init__(self, page: ft.Page) -> None:
+    def __init__(self, page: ft.Page, store: Store, look: Look) -> None:
         self.page = page
         self.game = Game(Board.from_string("0" * CELLS))  # Shown until the first puzzle.
         self._difficulty = Difficulty.EASY
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
         self._win_shown = False
+        self._store = store
+        self._look = look
         self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
 
         self._build()
         page.on_resize = lambda _: self._refresh()
         page.on_media_change = lambda _: self._refresh()
-        page.on_platform_brightness_change = lambda _: self._refresh()
         page.on_keyboard_event = self._on_key
         self._start(Difficulty.EASY)
 
@@ -69,10 +73,15 @@ class SudokuApp:
     def _build(self) -> None:
         self._title = ft.Text("Sudoku", size=24, weight=ft.FontWeight.BOLD)
         self._status = ft.Text(
-            key="status", size=14, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
+            key="status", size=13, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
         )
         self._new_game = _button("new-game", ft.Text("New game", size=15), self._ask_new_game)
-        self._new_game.width, self._new_game.height = 104, 44
+        self._new_game.width, self._new_game.height = 96, 44
+        self._gear = _button(
+            "settings", ft.Icon(ft.Icons.SETTINGS_OUTLINED, size=22), self._ask_settings
+        )
+        self._gear.width = self._gear.height = 44
+        self._gear.tooltip = "Settings"
         self._header = ft.Row(
             [
                 ft.Column(
@@ -82,7 +91,9 @@ class SudokuApp:
                     alignment=ft.MainAxisAlignment.CENTER,
                 ),
                 self._new_game,
+                self._gear,
             ],
+            spacing=_PAD_GAP,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             height=_HEADER,
         )
@@ -194,6 +205,8 @@ class SudokuApp:
         self._grid.width = self._grid.height = SIZE * cell_size + _LINES
         self._content.width = content_width
 
+        # Parts that Flet colors by itself, such as shadows and arrows in lists.
+        self.page.theme_mode = ft.ThemeMode.DARK if self._look.dark else ft.ThemeMode.LIGHT
         self.page.bgcolor = palette.page
         self._title.color = self._status.color = palette.ink
         self._status.value = (
@@ -201,7 +214,7 @@ class SudokuApp:
             if self._busy
             else f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
         )
-        for button in (self._new_game, self._erase_button):
+        for button in (self._new_game, self._gear, self._erase_button):
             _paint(button, palette, disabled=self._busy)
         self._erase_button.height = button_height
         for digit, button in self._digit_buttons.items():
@@ -215,7 +228,7 @@ class SudokuApp:
         self.page.update()
 
     def _palette(self) -> Palette:
-        return DARK if self.page.platform_brightness == ft.Brightness.DARK else LIGHT
+        return self._look.palette()
 
     def _sizes(self) -> tuple[int, int, int]:
         """Return the content width, cell size and button height that fit the window."""
@@ -289,6 +302,8 @@ class SudokuApp:
             self._erase()
         elif key == "N":
             self._ask_new_game()
+        elif key == "S":
+            self._ask_settings()
         elif len(key) == 1 and key in "123456789":
             self._pick(int(key), keep_cell=True)  # Enter plays in the current cell.
 
@@ -297,6 +312,61 @@ class SudokuApp:
             return 0, 0
         row, col = self.game.position
         return min(max(row + rows, 0), SIZE - 1), min(max(col + cols, 0), SIZE - 1)
+
+    # Settings.
+
+    def _ask_settings(self) -> None:
+        if self._busy or self._dialog is not None:
+            return
+        theme = ft.Dropdown(
+            key="theme",
+            label="Theme",
+            value=self._look.theme,
+            width=240,
+            menu_width=240,
+            options=[ft.DropdownOption(key=key, text=t.name) for key, t in THEMES.items()],
+        )
+        mode = ft.SegmentedButton(
+            key="mode",
+            segments=[
+                ft.Segment("light", label=ft.Text("Light")),
+                ft.Segment("dark", label=ft.Text("Dark")),
+            ],
+            selected=["dark" if self._look.dark else "light"],
+            show_selected_icon=False,
+        )
+        close = ft.TextButton(
+            "Close", key="close", height=44, on_click=lambda _: self._close_dialog()
+        )
+        dialog = self._open_dialog(
+            "Settings", [ft.Container(theme, padding=ft.Padding.only(top=6)), mode, close]
+        )
+
+        def paint() -> None:
+            palette = self._palette()
+            dialog.bgcolor = palette.page
+            dialog.shape = _dialog_shape(palette)
+            dialog.title.color = palette.ink
+            _paint_dropdown(theme, palette)
+            for option in theme.options:
+                option.leading_icon = _sample(self._look.palette(option.key))
+            mode.style = _button_style(palette)
+            mode.style.visual_density = ft.VisualDensity.STANDARD  # Not smaller on a desktop.
+            mode.style.bgcolor = {
+                ft.ControlState.SELECTED: palette.selected,
+                ft.ControlState.DEFAULT: palette.cell,
+            }
+            close.style = ft.ButtonStyle(color=palette.ink)
+
+        def change() -> None:
+            self._look = Look(theme.value, mode.selected == ["dark"])
+            paint()
+            self._refresh()
+            self.page.run_task(save_look, self._store, self._look)
+
+        theme.on_select = mode.on_change = lambda _: change()
+        paint()
+        self.page.update()
 
     # Starting a new game.
 
@@ -325,19 +395,23 @@ class SudokuApp:
             style=ft.ButtonStyle(color=palette.ink),
             on_click=lambda _: self._close_dialog(),
         )
+        result = ft.Text(_mistakes(self.game), key="result", size=15, color=palette.ink)
+        self._open_dialog(
+            title,
+            [
+                *([result] if self.game.is_won else []),
+                ft.Text("Choose the next puzzle:", size=15, color=palette.ink),
+                *choices,
+                cancel,
+            ],
+        )
+
+    def _open_dialog(self, title: str, controls: list[ft.Control]) -> ft.AlertDialog:
+        palette = self._palette()
         dialog = ft.AlertDialog(
             title=ft.Text(title, size=22, weight=ft.FontWeight.BOLD, color=palette.ink),
             content=ft.Column(
-                [
-                    *(
-                        [ft.Text(_mistakes(self.game), key="result", size=15, color=palette.ink)]
-                        if self.game.is_won
-                        else []
-                    ),
-                    ft.Text("Choose the next puzzle:", size=15, color=palette.ink),
-                    *choices,
-                    cancel,
-                ],
+                controls,
                 width=240,
                 tight=True,
                 spacing=_PAD_GAP,
@@ -347,11 +421,12 @@ class SudokuApp:
             actions_padding=0,
             scrollable=True,
             bgcolor=palette.page,
-            shape=ft.RoundedRectangleBorder(radius=12),
+            shape=_dialog_shape(palette),
             on_dismiss=lambda _: self._forget_dialog(dialog),
         )
         self._dialog = dialog
         self.page.show_dialog(dialog)
+        return dialog
 
     def _choose(self, difficulty: Difficulty) -> None:
         if self._dialog is not None:
@@ -423,7 +498,39 @@ def _paint(
     texts = button.content.controls if isinstance(button.content, ft.Column) else [button.content]
     for text in texts:
         text.color = palette.ink
-        text.weight = ft.FontWeight.W_600
+        if isinstance(text, ft.Text):
+            text.weight = ft.FontWeight.W_600
+
+
+def _paint_dropdown(dropdown: ft.Dropdown, palette: Palette) -> None:
+    dropdown.text_style = ft.TextStyle(size=15, color=palette.ink)
+    dropdown.label_style = ft.TextStyle(size=15, color=palette.ink)
+    dropdown.border = ft.OutlineInputBorder(
+        side=ft.BorderSide(1, palette.strong_line), border_radius=8
+    )
+    dropdown.bgcolor = palette.cell
+    for option in dropdown.options:
+        option.style = ft.ButtonStyle(color=palette.ink, text_style=ft.TextStyle(size=15))
+
+
+def _sample(palette: Palette) -> ft.Control:
+    """Show the main colors of a theme as three stripes."""
+    return ft.Container(
+        ft.Row(
+            [
+                ft.Container(width=10, height=20, bgcolor=color)
+                for color in (palette.page, palette.same, palette.pen)
+            ],
+            spacing=0,
+            tight=True,
+        ),
+        border=ft.Border.all(1, palette.strong_line),
+    )
+
+
+def _dialog_shape(palette: Palette) -> ft.OutlinedBorder:
+    # Without the line a black dialog would not stand out from a black page.
+    return ft.RoundedRectangleBorder(radius=12, side=ft.BorderSide(1, palette.line))
 
 
 def _button_style(palette: Palette) -> ft.ButtonStyle:

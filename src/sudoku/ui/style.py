@@ -1,4 +1,4 @@
-"""Pen-and-paper look: colors, and what each cell should look like."""
+"""Color themes, and what each cell should look like."""
 
 from dataclasses import dataclass
 
@@ -22,6 +22,7 @@ class Palette:
     wrong_ink: str
 
 
+# The Paper theme.
 LIGHT = Palette(
     page="#F6F3EA",
     cell="#FFFFFF",
@@ -49,6 +50,135 @@ DARK = Palette(
     wrong="#5A2320",
     wrong_ink="#FFB0A8",
 )
+
+
+@dataclass(frozen=True)
+class Theme:
+    name: str
+    light: Palette
+    dark: Palette
+
+
+# The keys are stored in the player's settings, so they must not change.
+THEMES = {
+    "paper": Theme("Paper", light=LIGHT, dark=DARK),
+    "ocean": Theme(
+        "Ocean",
+        light=Palette(
+            page="#E6F0F5",
+            cell="#FFFFFF",
+            ink="#0C2A3A",
+            pen="#0A5A9C",
+            line="#B3C9D4",
+            strong_line="#12394D",
+            selected="#FFD98A",
+            same="#B5E0EE",
+            peer="#E8F2F6",
+            wrong="#FBD9D5",
+            wrong_ink="#A81616",
+        ),
+        dark=Palette(
+            page="#081A24",
+            cell="#10303F",
+            ink="#E6F3F8",
+            pen="#8FD3FF",
+            line="#2B5063",
+            strong_line="#7FA9BC",
+            selected="#5E4A12",
+            same="#1A5470",
+            peer="#1A3D4E",
+            wrong="#5A2320",
+            wrong_ink="#FFB0A8",
+        ),
+    ),
+    "forest": Theme(
+        "Forest",
+        light=Palette(
+            page="#EAF1E4",
+            cell="#FFFFFF",
+            ink="#17291A",
+            pen="#1F6B33",
+            line="#BACBB2",
+            strong_line="#1F3B24",
+            selected="#FBDD74",
+            same="#C3E6C0",
+            peer="#EBF3E6",
+            wrong="#FBD9D5",
+            wrong_ink="#A81616",
+        ),
+        dark=Palette(
+            page="#0E1A10",
+            cell="#1A2E1D",
+            ink="#EAF4E6",
+            pen="#A5E0A0",
+            line="#3B543D",
+            strong_line="#8DAC8C",
+            selected="#5A4C0C",
+            same="#2A5935",
+            peer="#273F2A",
+            wrong="#5A2320",
+            wrong_ink="#FFB0A8",
+        ),
+    ),
+    "rose": Theme(
+        "Rose",
+        light=Palette(
+            page="#FAECEF",
+            cell="#FFFFFF",
+            ink="#36151F",
+            pen="#9A2C78",
+            line="#DDBFC7",
+            strong_line="#4A1D2B",
+            selected="#FFE08A",
+            same="#E9CDF2",
+            peer="#FAEFF2",
+            wrong="#FFCFC4",
+            wrong_ink="#A81616",
+        ),
+        dark=Palette(
+            page="#1F0F15",
+            cell="#341C25",
+            ink="#FBEAEF",
+            pen="#F2B0E4",
+            line="#5E3A47",
+            strong_line="#BC8D9C",
+            selected="#5E4A12",
+            same="#663069",
+            peer="#44262F",
+            wrong="#6E1F12",
+            wrong_ink="#FFB9A6",
+        ),
+    ),
+    "contrast": Theme(
+        "High contrast",
+        light=Palette(
+            page="#FFFFFF",
+            cell="#FFFFFF",
+            ink="#000000",
+            pen="#0000C8",
+            line="#767676",
+            strong_line="#000000",
+            selected="#FFE000",
+            same="#A9D0FF",
+            peer="#E4E4E4",
+            wrong="#FFC9C4",
+            wrong_ink="#960000",
+        ),
+        dark=Palette(
+            page="#000000",
+            cell="#000000",
+            ink="#FFFFFF",
+            pen="#8CD2FF",
+            line="#8A8A8A",
+            strong_line="#FFFFFF",
+            selected="#5C4E00",
+            same="#00429E",
+            peer="#333333",
+            wrong="#640000",
+            wrong_ink="#FFB8B0",
+        ),
+    ),
+}
 
 
 @dataclass(frozen=True)

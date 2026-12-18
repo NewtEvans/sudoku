@@ -7,7 +7,7 @@ from random import Random
 from sudoku.core.board import EMPTY, SIZE, Board
 from sudoku.core.generator import Difficulty, generate
 from sudoku.core.rules import Cell, is_solved
-from sudoku.core.solver import solve
+from sudoku.core.solver import count_solutions, solve
 
 
 class Game:
@@ -30,6 +30,51 @@ class Game:
         """Start a game with a freshly generated puzzle."""
         return cls(generate(difficulty, rng))
 
+    @classmethod
+    def restore(
+        cls, puzzle: Board, values: str, mistakes: set[tuple[Cell, int]], picked: int | None
+    ) -> Game:
+        """Continue a game from its puzzle, values, mistakes_made and picked digit.
+
+        Raises ValueError if they can not come from one game.
+        """
+        if count_solutions(puzzle) != 1:
+            raise ValueError("the puzzle must have exactly one solution")
+        game = cls(puzzle)
+        if picked is not None:
+            game.pick(picked)
+        for (row, col), digit in mistakes:
+            right = game._solution.get(row, col)
+            if puzzle.is_given(row, col) or not 1 <= digit <= SIZE or digit == right:
+                raise ValueError(f"{digit} in cell ({row}, {col}) is not a mistake")
+        game._mistakes = set(mistakes)
+        filled = Board.from_string(values)
+        for row in range(SIZE):
+            for col in range(SIZE):
+                value = filled.get(row, col)
+                if puzzle.is_given(row, col):
+                    if value != puzzle.get(row, col):
+                        raise ValueError(f"the given in cell ({row}, {col}) has changed")
+                    continue
+                game._board.set(row, col, value)
+                if game.is_wrong(row, col) and ((row, col), value) not in mistakes:
+                    raise ValueError(f"the mistake in cell ({row}, {col}) was not counted")
+        return game
+
+    @property
+    def puzzle(self) -> str:
+        """The givens as 81 characters, with 0 for the cells to fill."""
+        return "".join(
+            str(self._board.get(row, col) if self._board.is_given(row, col) else EMPTY)
+            for row in range(SIZE)
+            for col in range(SIZE)
+        )
+
+    @property
+    def values(self) -> str:
+        """The current digits as 81 characters, with 0 for empty cells."""
+        return self._board.to_string()
+
     @property
     def selected(self) -> Cell | None:
         """The current cell, or None at the start and after picking a digit."""
@@ -49,6 +94,11 @@ class Game:
     def mistakes(self) -> int:
         """How many wrong digits were placed. The same one in the same cell counts once."""
         return len(self._mistakes)
+
+    @property
+    def mistakes_made(self) -> frozenset[tuple[Cell, int]]:
+        """Every wrong digit placed so far with its cell, also if it was erased."""
+        return frozenset(self._mistakes)
 
     @property
     def is_won(self) -> bool:

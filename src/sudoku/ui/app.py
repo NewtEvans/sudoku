@@ -10,7 +10,8 @@ from sudoku.core.board import CELLS, SIZE, Board
 from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
-from sudoku.ui.settings import Store, load_theme, save_theme
+from sudoku.core.save import to_text
+from sudoku.ui.settings import Store, load_game, load_theme, save_game, save_theme
 from sudoku.ui.style import THEMES, Palette, cell_looks
 
 _MARGIN = 12  # Around the whole screen.
@@ -43,7 +44,8 @@ async def main(page: ft.Page) -> None:
     page.window.min_width, page.window.min_height = 340, 600
     store = ft.SharedPreferences()
     # Loaded before anything is drawn, so that the default colors do not flash.
-    SudokuApp(page, store, await load_theme(store))
+    theme, saved = await asyncio.gather(load_theme(store), load_game(store))
+    SudokuApp(page, store, theme, saved)
 
 
 def run() -> None:
@@ -51,7 +53,10 @@ def run() -> None:
 
 
 class SudokuApp:
-    def __init__(self, page: ft.Page, store: Store, theme: str) -> None:
+    def __init__(
+        self, page: ft.Page, store: Store, theme: str, saved: tuple[Game, Difficulty] | None
+    ) -> None:
+        """Go on with the saved game, or start a new one if there is none or it is finished."""
         self.page = page
         self.game = Game(Board.from_string("0" * CELLS))  # Shown until the first puzzle.
         self._difficulty = Difficulty.EASY
@@ -59,6 +64,8 @@ class SudokuApp:
         self._dialog: ft.AlertDialog | None = None
         self._win_shown = False
         self._store = store
+        self._unsaved: str | None = None  # The latest game that waits to be stored.
+        self._saving = False
         self._theme = theme  # A key of THEMES.
         self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
 
@@ -66,7 +73,15 @@ class SudokuApp:
         page.on_resize = lambda _: self._refresh()
         page.on_media_change = lambda _: self._refresh()
         page.on_keyboard_event = self._on_key
-        self._start(Difficulty.EASY)
+        if saved is not None:
+            game, self._difficulty = saved
+            if not game.is_won:
+                self.game = game
+                self._refresh()
+                return
+        # Not saved until the player changes something: an older game may be stored
+        # that could not be read this time.
+        self._start(self._difficulty, save=False)
 
     # Building the controls. Colors and sizes are set in _refresh().
 
@@ -246,6 +261,26 @@ class SudokuApp:
 
     # Input.
 
+    def _changed(self) -> None:
+        """Show and save the game after a change."""
+        self._refresh()
+        self._save()
+
+    def _save(self) -> None:
+        self._unsaved = to_text(self.game, self._difficulty)
+        if not self._saving:
+            self._saving = True
+            self.page.run_task(self._store_game)
+
+    async def _store_game(self) -> None:
+        """Store one game at a time, so that an older one can not end up last."""
+        try:
+            while self._unsaved is not None:
+                text, self._unsaved = self._unsaved, None
+                await save_game(self._store, text)
+        finally:
+            self._saving = False
+
     def _tap(self, row: int, col: int) -> None:
         if self._busy or self.game.is_won:
             return
@@ -253,7 +288,7 @@ class SudokuApp:
             self._finished = (row, col), monotonic()  # More taps may follow.
             return
         self.game.tap(row, col)
-        self._refresh()
+        self._changed()
         # The game leaves the cell only when it moves on to the next digit.
         # Timed after the redraw, because a quick second tap waits for it.
         self._finished = ((row, col), monotonic()) if self.game.selected is None else None
@@ -278,12 +313,12 @@ class SudokuApp:
     def _pick(self, digit: int, keep_cell: bool = False) -> None:
         if not self._busy:
             self.game.pick(digit, keep_cell)
-            self._refresh()
+            self._changed()
 
     def _erase(self) -> None:
         if not self._busy:
             self.game.erase()
-            self._refresh()
+            self._changed()
 
     def _move(self, rows: int, cols: int) -> None:
         if not self._busy:
@@ -431,18 +466,20 @@ class SudokuApp:
             if self.game.is_won and not self._win_shown:
                 self._show_win()  # Won while the dialog was still closing.
 
-    def _start(self, difficulty: Difficulty) -> None:
+    def _start(self, difficulty: Difficulty, save: bool = True) -> None:
         self._busy = True
         self._refresh()
-        self.page.run_task(self._generate, difficulty)
+        self.page.run_task(self._generate, difficulty, save)
 
-    async def _generate(self, difficulty: Difficulty) -> None:
+    async def _generate(self, difficulty: Difficulty, save: bool) -> None:
         try:
             # This takes a while on a phone, so it runs in a thread. Everything else
             # stays on the event loop: two threads must not redraw at the same time.
             self.game = await asyncio.to_thread(Game.new, difficulty)
             self._difficulty = difficulty
             self._win_shown = False
+            if save:
+                self._save()
         finally:
             self._busy = False
             self._refresh()

@@ -13,6 +13,7 @@ from puzzles import PUZZLE, SOLUTION
 from sudoku.core.board import Board
 from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
+from sudoku.core.save import from_text
 from sudoku.ui import app as app_module
 from sudoku.ui.app import SudokuApp
 from sudoku.ui.settings import DEFAULT_THEME
@@ -69,14 +70,20 @@ def walk(control: Any) -> Iterator[ft.Control]:
 class Screen:
     """Finds controls by key and uses them the way a player would."""
 
-    def __init__(self, page: FakePage, theme: str = DEFAULT_THEME) -> None:
+    def __init__(
+        self,
+        page: FakePage,
+        theme: str = DEFAULT_THEME,
+        saved: tuple[Game, Difficulty] | None = None,
+    ) -> None:
         self.page = page
-        self.saved: list[Any] = []
+        self.saved_themes: list[str] = []
+        self.saved_games: list[str] = []
         store = SimpleNamespace(set=self._save)
-        self.app = SudokuApp(page, store, theme)  # type: ignore[arg-type]
+        self.app = SudokuApp(page, store, theme, saved)  # type: ignore[arg-type]
 
     async def _save(self, key: str, value: Any) -> bool:
-        self.saved.append(value)
+        {"sudoku.theme": self.saved_themes, "sudoku.game": self.saved_games}[key].append(value)
         return True
 
     def find(self, key: str) -> Any:
@@ -434,6 +441,7 @@ class TestWin:
         [dialog] = almost_solved.page.dialogs
         assert dialog.title.value == "Solved!"
         assert almost_solved.find("result").value == "Mistakes: 0"
+        almost_solved.page.run_tasks()  # Saving.
         almost_solved.tap("choose-easy")
         assert len(almost_solved.page.tasks) == 1
 
@@ -538,11 +546,11 @@ class TestSettings:
     def test_every_change_is_saved(self, screen: Screen) -> None:
         screen.tap("settings")
         screen.page.run_tasks()
-        assert screen.saved == []
+        assert screen.saved_themes == []
         screen.choose("ocean")
         screen.choose("night")
         screen.page.run_tasks()
-        assert screen.saved == ["ocean", "night"]
+        assert screen.saved_themes == ["ocean", "night"]
 
     def test_next_dialogs_use_the_chosen_theme(self, screen: Screen) -> None:
         screen.press("S")
@@ -561,3 +569,96 @@ class TestSettings:
         screen.tap("choose-easy")
         screen.tap("settings")
         assert screen.page.dialogs == []
+
+
+class TestSavedGame:
+    def restart(self, screen: Screen) -> Screen:
+        """Start the app again with what the last run saved."""
+        screen.page.run_tasks()
+        again = Screen(FakePage(), saved=from_text(screen.saved_games[-1]))
+        again.page.run_tasks()
+        return again
+
+    def test_game_goes_on_after_a_restart(
+        self, screen: Screen, new_games: list[Difficulty]
+    ) -> None:
+        screen.tap("new-game")
+        screen.tap("choose-hard")
+        screen.page.run_tasks()
+        screen.tap("digit-1")
+        screen.tap("cell-0-2")
+        again = self.restart(screen)
+        assert new_games == [Difficulty.EASY, Difficulty.HARD]  # None for the restart.
+        assert again.find("status").value == "Hard \u00b7 Mistakes: 1"
+        assert again.text(0, 2) == "1"
+        assert again.background("digit-1") == PAPER.selected
+        again.tap("digit-4")
+        again.tap("cell-1-7")
+        assert again.text(1, 7) == "4"
+
+    def test_chosen_puzzle_is_saved(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        screen.tap("choose-hard")
+        assert self.restart(screen).find("status").value == "Hard \u00b7 Mistakes: 0"
+
+    def test_first_puzzle_is_saved_only_after_a_change(self, screen: Screen) -> None:
+        # The saved game may be there but could not be read this time.
+        assert screen.saved_games == []
+        screen.tap("digit-4")
+        screen.page.run_tasks()
+        assert len(screen.saved_games) == 1
+
+    def test_erased_mistake_stays_erased(self, screen: Screen) -> None:
+        screen.tap("digit-1")
+        screen.tap("cell-0-2")
+        screen.tap("erase")
+        again = self.restart(screen)
+        assert again.text(0, 2) == ""
+        assert again.find("status").value == "Easy \u00b7 Mistakes: 1"
+
+    def test_saves_do_not_overlap_and_the_last_one_wins(self, screen: Screen) -> None:
+        running, most, stored = 0, 0, ""
+
+        async def slow_set(key: str, value: str) -> bool:
+            nonlocal running, most, stored
+            running += 1
+            most = max(most, running)
+            # The first write is the slowest, so it would finish last.
+            await asyncio.sleep(0.001 if stored or running > 1 else 0.02)
+            running -= 1
+            stored = value
+            return True
+
+        async def play() -> None:
+            tasks: list[asyncio.Task[None]] = []
+            screen.page.run_task = lambda handler, *args: tasks.append(  # type: ignore[method-assign]
+                asyncio.create_task(handler(*args))
+            )
+            for digit in (1, 2, 3):
+                screen.tap(f"digit-{digit}")
+                await asyncio.sleep(0)
+            while tasks:
+                await tasks.pop()
+
+        screen.app._store.set = slow_set  # type: ignore[method-assign]
+        asyncio.run(play())
+        assert most == 1
+        assert from_text(stored)[0].picked == 3
+
+    def test_old_game_is_kept_until_the_new_one_is_ready(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        screen.tap("choose-hard")
+        assert screen.saved_games == []
+        screen.page.run_tasks()
+        assert len(screen.saved_games) == 1
+
+    def test_finished_game_is_replaced_by_one_of_the_same_difficulty(
+        self, new_games: list[Difficulty]
+    ) -> None:
+        won = Game(Board.from_string(SOLUTION))
+        screen = Screen(FakePage(), saved=(won, Difficulty.HARD))
+        screen.page.run_tasks()
+        assert new_games == [Difficulty.HARD]
+        assert screen.page.dialogs == []
+        assert screen.text(0, 2) == ""
+        assert screen.find("status").value == "Hard \u00b7 Mistakes: 0"

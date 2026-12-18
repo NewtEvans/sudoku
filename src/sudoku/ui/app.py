@@ -28,6 +28,7 @@ _MIN_CELL, _MAX_CELL = 24, 56
 _MIN_CONTENT = 300  # What the header and the buttons need when the grid is small.
 
 _DOUBLE_TAP = 0.4  # Seconds.
+_SAVE_TIME = 10  # Seconds between saves while the player only thinks.
 
 _DIGITS = range(1, SIZE + 1)
 _ARROWS = {
@@ -45,7 +46,8 @@ async def main(page: ft.Page) -> None:
     store = ft.SharedPreferences()
     # Loaded before anything is drawn, so that the default colors do not flash.
     theme, saved = await asyncio.gather(load_theme(store), load_game(store))
-    SudokuApp(page, store, theme, saved)
+    app = SudokuApp(page, store, theme, saved)
+    page.run_task(app.run_clock)
 
 
 def run() -> None:
@@ -66,6 +68,12 @@ class SudokuApp:
         self._store = store
         self._unsaved: str | None = None  # The latest game that waits to be stored.
         self._saving = False
+        self._is_stored = False  # False only for a first puzzle nobody has touched.
+        self._saved_seconds = 0.0  # The time of the game when it was last saved.
+        self._visible = True
+        self._connected = True
+        self._closed = False
+        self._counted_at = monotonic()  # Up to when the time has been added to the game.
         self._theme = theme  # A key of THEMES.
         self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
 
@@ -73,10 +81,15 @@ class SudokuApp:
         page.on_resize = lambda _: self._refresh()
         page.on_media_change = lambda _: self._refresh()
         page.on_keyboard_event = self._on_key
+        page.on_app_lifecycle_state_change = self._on_lifecycle
+        page.on_disconnect = lambda _: self._on_connection(False)  # Only in a browser.
+        page.on_connect = lambda _: self._on_connection(True)
+        page.on_close = lambda _: self._stop_clock()
         if saved is not None:
             game, self._difficulty = saved
             if not game.is_won:
                 self.game = game
+                self._is_stored, self._saved_seconds = True, game.seconds
                 self._refresh()
                 return
         # Not saved until the player changes something: an older game may be stored
@@ -86,7 +99,17 @@ class SudokuApp:
     # Building the controls. Colors and sizes are set in _refresh().
 
     def _build(self) -> None:
-        self._title = ft.Text("Sudoku", size=24, weight=ft.FontWeight.BOLD)
+        # In a narrow window the title is cut off, never the time.
+        self._title = ft.Text(
+            "Sudoku",
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
+            expand_loose=True,
+        )
+        self._time = ft.Text(key="time", size=15, weight=ft.FontWeight.W_600, max_lines=1)
         self._status = ft.Text(
             key="status", size=13, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
         )
@@ -100,7 +123,14 @@ class SudokuApp:
         self._header = ft.Row(
             [
                 ft.Column(
-                    [self._title, self._status],
+                    [
+                        ft.Row(
+                            [self._title, self._time],
+                            spacing=_PAD_GAP,
+                            vertical_alignment=ft.CrossAxisAlignment.BASELINE,
+                        ),
+                        self._status,
+                    ],
                     spacing=0,
                     expand=True,
                     alignment=ft.MainAxisAlignment.CENTER,
@@ -224,7 +254,8 @@ class SudokuApp:
         dark = THEMES[self._theme].dark
         self.page.theme_mode = ft.ThemeMode.DARK if dark else ft.ThemeMode.LIGHT
         self.page.bgcolor = palette.page
-        self._title.color = self._status.color = palette.ink
+        self._title.color = self._time.color = self._status.color = palette.ink
+        self._time.value = format_time(self.game.seconds)
         self._status.value = (
             "Generating..."
             if self._busy
@@ -259,18 +290,82 @@ class SudokuApp:
         content = max(SIZE * cell + _LINES, min(width, _MIN_CONTENT))
         return content, cell, button
 
+    # Time.
+
+    async def run_clock(self) -> None:
+        while True:
+            # Wakes up just after the shown second changes.
+            await asyncio.sleep(1.01 - self.game.seconds % 1 if self._time_runs() else 1)
+            if self._closed:
+                return
+            self.tick()
+
+    def _stop_clock(self) -> None:
+        self._closed = True  # Updating a closed page is an error.
+
+    def tick(self) -> None:
+        self._count_time()
+        if not self._connected:
+            return
+        text = format_time(self.game.seconds)
+        if text != self._time.value:
+            self._time.value = text
+            self.page.update(self._time)
+        if self._is_stored and self.game.seconds - self._saved_seconds >= _SAVE_TIME:
+            self._save()
+
+    def _time_runs(self) -> bool:
+        return (
+            self._visible
+            and self._connected
+            and not self._busy
+            and self._dialog is None
+            and not self.game.is_won
+        )
+
+    def _count_time(self) -> None:
+        """Add the time since the last call to the game, unless it stands still.
+
+        Call it before anything that stops or starts the time.
+        """
+        now = monotonic()
+        if self._time_runs():
+            self.game.add_time(now - self._counted_at)
+        self._counted_at = now
+
+    def _on_lifecycle(self, event: ft.AppLifecycleStateChangeEvent) -> None:
+        state = ft.AppLifecycleState
+        if event.state in (state.HIDE, state.PAUSE):
+            self._set_visible(False)
+            if self._is_stored:
+                self._save()  # A phone may end the app without a warning.
+        elif event.state in (state.SHOW, state.RESUME):
+            self._set_visible(True)
+
+    def _set_visible(self, visible: bool) -> None:
+        self._count_time()
+        self._visible = visible
+
+    def _on_connection(self, connected: bool) -> None:
+        self._count_time()
+        self._connected = connected
+        if connected and self._is_stored:
+            self._save()  # The last save may have been lost with the connection.
+
     # Input.
 
     def _changed(self) -> None:
         """Show and save the game after a change."""
+        self._set_visible(True)  # A reloaded browser page does not report that it is back.
         self._refresh()
         self._save()
 
     def _save(self) -> None:
         self._unsaved = to_text(self.game, self._difficulty)
-        if not self._saving:
-            self._saving = True
+        self._is_stored, self._saved_seconds = True, self.game.seconds
+        if self._connected and not self._saving:
             self.page.run_task(self._store_game)
+            self._saving = True
 
     async def _store_game(self) -> None:
         """Store one game at a time, so that an older one can not end up last."""
@@ -287,6 +382,7 @@ class SudokuApp:
         if self._is_double_tap((row, col)):
             self._finished = (row, col), monotonic()  # More taps may follow.
             return
+        self._count_time()  # This may be the last digit.
         self.game.tap(row, col)
         self._changed()
         # The game leaves the cell only when it moves on to the next digit.
@@ -322,6 +418,7 @@ class SudokuApp:
 
     def _move(self, rows: int, cols: int) -> None:
         if not self._busy:
+            self._set_visible(True)
             self.game.select(*self._neighbor(rows, cols))
             self._refresh()
 
@@ -416,11 +513,19 @@ class SudokuApp:
             style=ft.ButtonStyle(color=palette.ink),
             on_click=lambda _: self._close_dialog(),
         )
-        result = ft.Text(_mistakes(self.game), key="result", size=15, color=palette.ink)
+        results = [
+            ft.Text(
+                f"Time: {format_time(self.game.seconds)}",
+                key="result-time",
+                size=15,
+                color=palette.ink,
+            ),
+            ft.Text(_mistakes(self.game), key="result", size=15, color=palette.ink),
+        ]
         self._open_dialog(
             title,
             [
-                *([result] if self.game.is_won else []),
+                *(results if self.game.is_won else []),
                 ft.Text("Choose the next puzzle:", size=15, color=palette.ink),
                 *choices,
                 cancel,
@@ -445,6 +550,7 @@ class SudokuApp:
             shape=_dialog_shape(palette),
             on_dismiss=lambda _: self._forget_dialog(dialog),
         )
+        self._count_time()
         self._dialog = dialog
         self.page.show_dialog(dialog)
         return dialog
@@ -456,17 +562,20 @@ class SudokuApp:
 
     def _close_dialog(self) -> None:
         if self._dialog is not None:
+            self._count_time()
             self._dialog = None
             self.page.pop_dialog()
 
     def _forget_dialog(self, dialog: ft.AlertDialog) -> None:
         # Flet reports a closed dialog late, when another one may be open already.
         if self._dialog is dialog:
+            self._count_time()
             self._dialog = None
             if self.game.is_won and not self._win_shown:
                 self._show_win()  # Won while the dialog was still closing.
 
     def _start(self, difficulty: Difficulty, save: bool = True) -> None:
+        self._count_time()
         self._busy = True
         self._refresh()
         self.page.run_task(self._generate, difficulty, save)
@@ -478,15 +587,23 @@ class SudokuApp:
             self.game = await asyncio.to_thread(Game.new, difficulty)
             self._difficulty = difficulty
             self._win_shown = False
+            self._is_stored, self._saved_seconds = False, 0.0
             if save:
                 self._save()
         finally:
+            self._count_time()
             self._busy = False
             self._refresh()
 
 
 def _name(difficulty: Difficulty) -> str:
     return difficulty.name.capitalize()
+
+
+def format_time(seconds: float) -> str:
+    minutes, rest = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{rest:02}" if hours else f"{minutes}:{rest:02}"
 
 
 def _mistakes(game: Game) -> str:

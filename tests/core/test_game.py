@@ -367,3 +367,22 @@ class TestWin:
             assert game.remaining(digit) == 0
         assert game.is_won
         assert game.mistakes == 0
+
+
+class TestTime:
+    def test_adds_up(self, game: Game) -> None:
+        assert game.seconds == 0
+        game.add_time(1.5)
+        game.add_time(2)
+        assert game.seconds == 3.5
+
+    def test_stops_with_the_last_digit(self, almost_won: Game) -> None:
+        almost_won.add_time(5)
+        almost_won.pick(4)
+        almost_won.tap(0, 2)
+        almost_won.add_time(5)
+        assert almost_won.seconds == 5
+
+    def test_never_goes_back(self, game: Game) -> None:
+        with pytest.raises(ValueError):
+            game.add_time(-1)

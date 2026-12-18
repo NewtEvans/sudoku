@@ -9,6 +9,8 @@ from sudoku.core.generator import Difficulty, generate
 from sudoku.core.rules import Cell, is_solved
 from sudoku.core.solver import count_solutions, solve
 
+_MAX_SECONDS = 10**9  # About 30 years. More can only be a damaged save.
+
 
 class Game:
     """A puzzle being played digit first: pick a digit, then tap the cells it goes to."""
@@ -24,6 +26,7 @@ class Game:
         self._position: Cell | None = None
         self._picked: int | None = None
         self._mistakes: set[tuple[Cell, int]] = set()
+        self._seconds = 0.0
 
     @classmethod
     def new(cls, difficulty: Difficulty, rng: Random | None = None) -> Game:
@@ -32,15 +35,23 @@ class Game:
 
     @classmethod
     def restore(
-        cls, puzzle: Board, values: str, mistakes: set[tuple[Cell, int]], picked: int | None
+        cls,
+        puzzle: Board,
+        values: str,
+        mistakes: set[tuple[Cell, int]],
+        picked: int | None,
+        seconds: int,
     ) -> Game:
-        """Continue a game from its puzzle, values, mistakes_made and picked digit.
+        """Continue a game from its puzzle, values, mistakes_made, picked digit and time.
 
         Raises ValueError if they can not come from one game.
         """
         if count_solutions(puzzle) != 1:
             raise ValueError("the puzzle must have exactly one solution")
+        if not 0 <= seconds <= _MAX_SECONDS:
+            raise ValueError("the time is out of range")
         game = cls(puzzle)
+        game._seconds = float(seconds)
         if picked is not None:
             game.pick(picked)
         for (row, col), digit in mistakes:
@@ -99,6 +110,18 @@ class Game:
     def mistakes_made(self) -> frozenset[tuple[Cell, int]]:
         """Every wrong digit placed so far with its cell, also if it was erased."""
         return frozenset(self._mistakes)
+
+    @property
+    def seconds(self) -> float:
+        """How long the game has been played."""
+        return self._seconds
+
+    def add_time(self, seconds: float) -> None:
+        """Count more playing time. A won game takes no more."""
+        if seconds < 0:
+            raise ValueError(f"seconds must not be negative, got {seconds}")
+        if not self.is_won:
+            self._seconds += seconds
 
     @property
     def is_won(self) -> bool:

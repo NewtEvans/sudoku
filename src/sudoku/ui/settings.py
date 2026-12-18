@@ -13,6 +13,7 @@ from sudoku.ui.style import THEMES
 _THEME_KEY = "sudoku.theme"
 _GAME_KEY = "sudoku.game"
 _LOAD_TIMEOUT = 3  # Seconds. Nothing is drawn until everything is loaded.
+_SAVE_TIMEOUT = 5  # Seconds. A browser that was closed meanwhile never answers.
 DEFAULT_THEME = "paper"
 
 
@@ -54,6 +55,6 @@ async def load_game(store: Store) -> tuple[Game, Difficulty] | None:
 async def save_game(store: Store, text: str) -> None:
     """Store what to_text() returned."""
     try:
-        await store.set(_GAME_KEY, text)
+        await asyncio.wait_for(store.set(_GAME_KEY, text), _SAVE_TIMEOUT)
     except Exception:
         logging.exception("cannot save the game")

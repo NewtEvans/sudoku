@@ -95,3 +95,17 @@ def test_first_start_or_damaged_save_gives_no_game(saved: Any) -> None:
 def test_no_game_without_a_store() -> None:
     assert asyncio.run(load_game(BrokenStore())) is None
     asyncio.run(save_game(BrokenStore(), ""))
+
+
+def test_save_that_is_never_answered_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    class SilentStore(FakeStore):
+        async def set(self, key: str, value: Any) -> bool:
+            await asyncio.Event().wait()
+            return True
+
+    async def save() -> None:
+        async with asyncio.timeout(1):  # Fail instead of hanging.
+            await save_game(SilentStore(), "")
+
+    monkeypatch.setattr(settings, "_SAVE_TIMEOUT", 0.01, raising=False)
+    asyncio.run(save())

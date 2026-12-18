@@ -29,6 +29,7 @@ def played() -> Game:
     game.tap(*CELL)
     game.pick(9)
     game.tap(0, 3)
+    game.add_time(75.8)
     return game
 
 
@@ -45,6 +46,7 @@ def test_game_goes_on(difficulty: Difficulty) -> None:
     assert values(game) == values(before)
     assert game.picked == 9
     assert game.mistakes == 2
+    assert game.seconds == 75
     assert game.is_wrong(0, 3)
     assert game.is_given(0, 0)
     assert not game.is_given(*CELL)
@@ -120,12 +122,25 @@ def test_text_that_is_not_a_save(text: str) -> None:
         {"picked": "4"},
         {"picked": True},
         {"picked": 4.0},
+        {"seconds": -1},
+        {"seconds": "5"},
+        {"seconds": None},
+        {"seconds": True},
+        {"seconds": 10**400},
     ],
     ids=str,
 )
 def test_damaged_save(changes: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         from_text(changed(**changes))
+
+
+def test_save_from_before_the_timer_starts_at_zero() -> None:
+    data = json.loads(changed())
+    del data["seconds"]
+    game, _ = from_text(json.dumps(data))
+    assert game.seconds == 0
+    assert game.mistakes == 2
 
 
 @pytest.mark.parametrize(

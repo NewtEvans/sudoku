@@ -15,7 +15,7 @@ from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.save import from_text
 from sudoku.ui import app as app_module
-from sudoku.ui.app import SudokuApp
+from sudoku.ui.app import SudokuApp, format_time
 from sudoku.ui.settings import DEFAULT_THEME
 from sudoku.ui.style import PAPER, THEMES
 
@@ -38,7 +38,7 @@ class FakePage:
     def add(self, *controls: ft.Control) -> None:
         self.controls.extend(controls)
 
-    def update(self) -> None:
+    def update(self, *controls: ft.Control) -> None:
         self.update_threads.add(threading.get_ident())
 
     def run_task(self, handler: Callable[..., Coroutine[Any, Any, None]], *args: Any) -> None:
@@ -662,3 +662,202 @@ class TestSavedGame:
         assert screen.page.dialogs == []
         assert screen.text(0, 2) == ""
         assert screen.find("status").value == "Hard \u00b7 Mistakes: 0"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [(0, "0:00"), (59.9, "0:59"), (60, "1:00"), (754, "12:34"), (3599, "59:59"), (3723, "1:02:03")],
+)
+def test_format_time(seconds: float, text: str) -> None:
+    assert format_time(seconds) == text
+
+
+class TestTimer:
+    @pytest.fixture
+    def clock(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(app_module, "monotonic", lambda: clock.now)
+        return clock
+
+    @pytest.fixture
+    def screen(self, clock: SimpleNamespace, new_games: list[Difficulty]) -> Screen:
+        screen = Screen(FakePage())
+        clock.now += 50  # Generating does not count.
+        screen.page.run_tasks()
+        return screen
+
+    def wait(self, screen: Screen, clock: SimpleNamespace, seconds: int) -> None:
+        for _ in range(seconds):
+            clock.now += 1
+            screen.app.tick()
+
+    def lifecycle(self, screen: Screen, state: ft.AppLifecycleState) -> None:
+        event = SimpleNamespace(state=state)
+        screen.page.on_app_lifecycle_state_change(event)  # type: ignore[attr-defined]
+
+    def test_runs_while_playing(self, screen: Screen, clock: SimpleNamespace) -> None:
+        assert screen.find("time").value == "0:00"
+        self.wait(screen, clock, 65)
+        assert screen.find("time").value == "1:05"
+
+    @pytest.mark.parametrize("button", ["new-game", "settings"])
+    def test_stands_still_under_a_dialog(
+        self, screen: Screen, clock: SimpleNamespace, button: str
+    ) -> None:
+        self.wait(screen, clock, 5)
+        clock.now += 0.5
+        screen.tap(button)
+        self.wait(screen, clock, 30)
+        assert screen.find("time").value == "0:05"
+        screen.tap("cancel" if button == "new-game" else "close")
+        clock.now += 0.5
+        screen.app.tick()
+        assert screen.find("time").value == "0:06"
+
+    def test_goes_on_after_a_tap_outside_the_dialog(
+        self, screen: Screen, clock: SimpleNamespace
+    ) -> None:
+        screen.tap("settings")
+        clock.now += 30
+        screen.page.pop_dialog()
+        self.wait(screen, clock, 2)
+        assert screen.find("time").value == "0:02"
+
+    @pytest.mark.parametrize("state", [ft.AppLifecycleState.HIDE, ft.AppLifecycleState.PAUSE])
+    def test_stands_still_in_the_background(
+        self, screen: Screen, clock: SimpleNamespace, state: ft.AppLifecycleState
+    ) -> None:
+        self.wait(screen, clock, 5)
+        self.lifecycle(screen, state)
+        self.wait(screen, clock, 30)
+        self.lifecycle(screen, ft.AppLifecycleState.SHOW)
+        self.lifecycle(screen, ft.AppLifecycleState.RESUME)
+        self.wait(screen, clock, 1)
+        assert screen.find("time").value == "0:06"
+
+    def test_runs_without_focus(self, screen: Screen, clock: SimpleNamespace) -> None:
+        self.lifecycle(screen, ft.AppLifecycleState.INACTIVE)
+        self.wait(screen, clock, 5)
+        assert screen.find("time").value == "0:05"
+
+    def test_new_game_starts_from_zero(self, screen: Screen, clock: SimpleNamespace) -> None:
+        self.wait(screen, clock, 5)
+        screen.tap("new-game")
+        screen.tap("choose-hard")
+        clock.now += 30
+        screen.page.run_tasks()
+        assert screen.find("time").value == "0:00"
+        self.wait(screen, clock, 1)
+        assert screen.find("time").value == "0:01"
+
+    def test_win_stops_it_and_shows_it(
+        self, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        game = Game(Board.from_string(ALMOST_SOLVED))
+        screen = Screen(FakePage(), saved=(game, Difficulty.EASY))
+        screen.tap("digit-4")
+        self.wait(screen, clock, 61)
+        clock.now += 1
+        screen.tap("cell-0-2")  # The time since the last tick counts too.
+        assert screen.find("result-time").value == "Time: 1:02"
+        screen.tap("cancel")
+        self.wait(screen, clock, 30)
+        assert screen.find("time").value == "1:02"
+
+    def test_goes_on_after_a_restart(self, screen: Screen, clock: SimpleNamespace) -> None:
+        screen.tap("digit-4")
+        screen.page.run_tasks()
+        self.wait(screen, clock, 65)  # No move since, only waiting.
+        screen.page.run_tasks()
+        again = Screen(FakePage(), saved=from_text(screen.saved_games[-1]))
+        assert 55 <= again.app.game.seconds <= 65
+        before = again.app.game.seconds
+        self.wait(again, clock, 1)
+        assert again.app.game.seconds == before + 1
+        assert len(screen.saved_games) <= 8  # Not every second.
+
+    def test_going_to_the_background_saves(self, screen: Screen, clock: SimpleNamespace) -> None:
+        screen.tap("digit-4")
+        self.wait(screen, clock, 3)
+        self.lifecycle(screen, ft.AppLifecycleState.HIDE)
+        screen.page.run_tasks()
+        assert from_text(screen.saved_games[-1])[0].seconds == 3
+
+    def test_untouched_first_puzzle_is_still_not_saved(
+        self, screen: Screen, clock: SimpleNamespace
+    ) -> None:
+        self.wait(screen, clock, 60)
+        self.lifecycle(screen, ft.AppLifecycleState.HIDE)
+        screen.page.run_tasks()
+        assert screen.saved_games == []
+
+    def test_stands_still_while_the_browser_is_disconnected(
+        self, screen: Screen, clock: SimpleNamespace
+    ) -> None:
+        screen.page.on_disconnect(None)  # type: ignore[attr-defined]
+        self.wait(screen, clock, 30)
+        screen.page.on_connect(None)  # type: ignore[attr-defined]
+        self.wait(screen, clock, 1)
+        assert screen.find("time").value == "0:01"
+
+    def test_clock_ends_with_the_window(
+        self, screen: Screen, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Flet raises an error when a closed page is updated.
+        async def close_meanwhile(seconds: float) -> None:
+            screen.page.on_close(None)  # type: ignore[attr-defined]
+
+        def tick() -> None:
+            raise AssertionError("ticked after the window was closed")
+
+        monkeypatch.setattr(app_module.asyncio, "sleep", close_meanwhile)
+        monkeypatch.setattr(screen.app, "tick", tick)
+        asyncio.run(screen.app.run_clock())
+
+    def test_clock_sleeps_while_the_time_stands_still(
+        self, screen: Screen, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sleeps: list[float] = []
+
+        async def sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            screen.page.on_close(None)  # type: ignore[attr-defined]
+
+        monkeypatch.setattr(app_module.asyncio, "sleep", sleep)
+        clock.now += 5.995
+        screen.tap("settings")
+        asyncio.run(screen.app.run_clock())
+        assert sleeps == [1]
+
+    def test_browser_reconnecting_in_the_background_does_not_start_it(
+        self, screen: Screen, clock: SimpleNamespace
+    ) -> None:
+        self.lifecycle(screen, ft.AppLifecycleState.HIDE)
+        screen.page.on_disconnect(None)  # type: ignore[attr-defined]
+        screen.page.on_connect(None)  # type: ignore[attr-defined]
+        self.wait(screen, clock, 5)
+        assert screen.find("time").value == "0:00"
+
+    def test_game_is_saved_after_reconnecting(self, screen: Screen, clock: SimpleNamespace) -> None:
+        screen.tap("digit-4")
+        screen.page.run_tasks()
+        self.wait(screen, clock, 9)
+        clock.now += 1
+        screen.page.on_disconnect(None)  # type: ignore[attr-defined]
+        screen.app.tick()
+        assert screen.page.tasks == []  # Flet can not start a task now.
+        screen.page.on_connect(None)  # type: ignore[attr-defined]
+        screen.page.run_tasks()
+        assert from_text(screen.saved_games[-1])[0].seconds == 10
+        screen.tap("digit-5")
+        screen.page.run_tasks()
+        assert from_text(screen.saved_games[-1])[0].picked == 5
+
+    @pytest.mark.parametrize("key", ["4", "Arrow Down", "Backspace"])
+    def test_input_starts_it_again(self, screen: Screen, clock: SimpleNamespace, key: str) -> None:
+        # A reloaded browser page reports that it was hidden, but not that it is back.
+        self.lifecycle(screen, ft.AppLifecycleState.HIDE)
+        self.wait(screen, clock, 30)
+        screen.press(key)
+        self.wait(screen, clock, 2)
+        assert screen.find("time").value == "0:02"

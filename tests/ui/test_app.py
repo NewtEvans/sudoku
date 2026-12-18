@@ -861,3 +861,120 @@ class TestTimer:
         screen.press(key)
         self.wait(screen, clock, 2)
         assert screen.find("time").value == "0:02"
+
+
+class TestNotes:
+    def shown(self, screen: Screen, row: int, col: int) -> str:
+        """The notes a player can see in a cell."""
+        spans = screen.find(f"cell-{row}-{col}").content.spans or []
+        return "".join(
+            span.text.strip() for span in spans if span.style.color != ft.Colors.TRANSPARENT
+        )
+
+    def test_button_turns_notes_on_and_off(self, screen: Screen) -> None:
+        assert screen.background("notes") == PAPER.cell
+        screen.tap("digit-4")
+        screen.tap("notes")
+        assert screen.background("notes") == PAPER.selected
+        screen.tap("cell-0-2")
+        screen.tap("digit-1")
+        screen.tap("cell-0-2")
+        assert self.shown(screen, 0, 2) == "14"
+        assert screen.text(0, 2) == ""
+        screen.tap("cell-0-2")
+        assert self.shown(screen, 0, 2) == "4"
+        screen.tap("notes")
+        screen.tap("digit-4")
+        screen.tap("cell-0-2")
+        assert screen.text(0, 2) == "4"
+        assert self.shown(screen, 0, 2) == ""
+
+    def test_every_digit_keeps_its_place(self, screen: Screen) -> None:
+        screen.tap("notes")
+        screen.tap("digit-5")
+        screen.tap("cell-0-2")
+        content = screen.find("cell-0-2").content
+        assert "".join(span.text for span in content.spans).split() == list("123456789")
+        assert content.semantics_label == "Notes: 5"
+
+    def test_notes_of_the_picked_digit_stand_out(self, screen: Screen) -> None:
+        screen.tap("notes")
+        for digit in (1, 4):
+            screen.tap(f"digit-{digit}")
+            screen.tap("cell-0-2")
+        marked = [s.text.strip() for s in screen.find("cell-0-2").content.spans if s.style.bgcolor]
+        assert marked == ["4"]
+
+    def test_keyboard(self, screen: Screen) -> None:
+        screen.press("Arrow Right")
+        screen.press("Arrow Right")
+        screen.press("Arrow Down")
+        screen.press("P")
+        for digit in "27":
+            screen.press(digit)
+            screen.press("Enter")
+        assert self.shown(screen, 1, 1) == "27"
+        screen.press("Backspace")
+        assert self.shown(screen, 1, 1) == ""
+
+    def test_new_game_starts_with_notes_off(self, screen: Screen) -> None:
+        screen.tap("notes")
+        screen.tap("new-game")
+        screen.tap("choose-easy")
+        screen.tap("notes")  # Ignored while generating.
+        screen.page.run_tasks()
+        assert screen.background("notes") == PAPER.cell
+
+    def test_notes_are_saved(self, screen: Screen) -> None:
+        screen.tap("notes")
+        screen.tap("digit-4")
+        screen.tap("cell-0-2")
+        screen.page.run_tasks()
+        again = Screen(FakePage(), saved=from_text(screen.saved_games[-1]))
+        assert self.shown(again, 0, 2) == "4"
+        assert again.background("notes") == PAPER.cell
+
+    @pytest.mark.parametrize("width", [320, 340, 440, 1280])
+    def test_buttons_line_up(self, screen: Screen, width: int) -> None:
+        screen.page.width = width
+        screen.page.on_resize(None)  # type: ignore[attr-defined]
+        widths = [screen.find(f"digit-{digit}").width for digit in range(1, 10)]
+        assert len(set(widths)) == 1
+        assert widths[0] >= 40
+        assert screen.find("notes").width == widths[0]
+        first = sum(widths[:5]) + screen.find("notes").width + 5 * 8
+        second = sum(widths[5:]) + screen.find("erase").width + 4 * 8
+        assert first == pytest.approx(second)
+        assert first == pytest.approx(screen.find("content").width)
+
+    def test_double_click_on_erase_keeps_the_notes_under_a_mistake(
+        self, screen: Screen, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = SimpleNamespace(now=app_module.monotonic())
+        monkeypatch.setattr(app_module, "monotonic", lambda: clock.now)
+        screen.tap("digit-1")
+        screen.tap("notes")
+        screen.tap("cell-0-2")
+        screen.tap("notes")
+        screen.tap("cell-0-2")
+        assert screen.text(0, 2) == "1"
+        for _ in range(3):
+            screen.tap("erase")
+            clock.now += 0.3
+        assert screen.text(0, 2) == ""
+        assert self.shown(screen, 0, 2) == "1"
+        clock.now += 0.2
+        screen.tap("erase")
+        assert self.shown(screen, 0, 2) == ""
+
+    def test_erasing_notes_right_after_a_mistake_elsewhere(self, screen: Screen) -> None:
+        screen.tap("notes")
+        screen.tap("digit-1")
+        screen.tap("cell-0-5")
+        screen.tap("notes")
+        screen.tap("cell-0-2")
+        screen.tap("erase")
+        for _ in range(3):
+            screen.press("Arrow Right")
+        screen.tap("erase")
+        assert self.shown(screen, 0, 5) == ""

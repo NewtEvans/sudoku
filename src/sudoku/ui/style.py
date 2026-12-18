@@ -121,6 +121,7 @@ class CellLook:
     color: str
     bold: bool
     underline: bool
+    notes: frozenset[int] = frozenset()
 
 
 def cell_looks(game: Game, palette: Palette) -> dict[Cell, CellLook]:
@@ -170,6 +171,7 @@ def _cell_look(
         color=color,
         bold=digit != EMPTY and not wrong,
         underline=wrong,  # Mistakes must not depend on color alone.
+        notes=game.notes(row, col),
     )
 
 

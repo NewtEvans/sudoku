@@ -1,14 +1,18 @@
-"""The theme the player chose, kept between runs."""
+"""What is kept between runs: the theme and the game in progress."""
 
 import asyncio
 import logging
 from typing import Any, Protocol
 
+from sudoku.core.game import Game
+from sudoku.core.generator import Difficulty
+from sudoku.core.save import from_text
 from sudoku.ui.style import THEMES
 
-# Apps started with `flet run` share one store, so the key names this one.
-_KEY = "sudoku.theme"
-_LOAD_TIMEOUT = 3  # Seconds. Nothing is drawn until the theme is loaded.
+# Apps started with `flet run` share one store, so the keys name this one.
+_THEME_KEY = "sudoku.theme"
+_GAME_KEY = "sudoku.game"
+_LOAD_TIMEOUT = 3  # Seconds. Nothing is drawn until everything is loaded.
 DEFAULT_THEME = "paper"
 
 
@@ -23,7 +27,7 @@ class Store(Protocol):
 async def load_theme(store: Store) -> str:
     """Return the saved key of THEMES, or the default one if there is none that can be used."""
     try:
-        saved = await asyncio.wait_for(store.get(_KEY), _LOAD_TIMEOUT)
+        saved = await asyncio.wait_for(store.get(_THEME_KEY), _LOAD_TIMEOUT)
     except Exception:  # Colors are not worth failing to start.
         logging.exception("cannot read the settings")
         return DEFAULT_THEME
@@ -32,6 +36,24 @@ async def load_theme(store: Store) -> str:
 
 async def save_theme(store: Store, theme: str) -> None:
     try:
-        await store.set(_KEY, theme)
+        await store.set(_THEME_KEY, theme)
     except Exception:
         logging.exception("cannot save the settings")
+
+
+async def load_game(store: Store) -> tuple[Game, Difficulty] | None:
+    """Return the saved game, or None if there is none that can be used."""
+    try:
+        saved = await asyncio.wait_for(store.get(_GAME_KEY), _LOAD_TIMEOUT)
+        return None if saved is None else from_text(saved)
+    except Exception:  # A new game is better than no game.
+        logging.exception("cannot load the saved game")
+        return None
+
+
+async def save_game(store: Store, text: str) -> None:
+    """Store what to_text() returned."""
+    try:
+        await store.set(_GAME_KEY, text)
+    except Exception:
+        logging.exception("cannot save the game")

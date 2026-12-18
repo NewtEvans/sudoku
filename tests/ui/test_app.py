@@ -15,8 +15,8 @@ from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.ui import app as app_module
 from sudoku.ui.app import SudokuApp
-from sudoku.ui.settings import Look
-from sudoku.ui.style import LIGHT, THEMES
+from sudoku.ui.settings import DEFAULT_THEME
+from sudoku.ui.style import PAPER, THEMES
 
 ALMOST_SOLVED = SOLUTION[:2] + "0" + SOLUTION[3:]  # (0, 2) needs a 4.
 
@@ -69,11 +69,11 @@ def walk(control: Any) -> Iterator[ft.Control]:
 class Screen:
     """Finds controls by key and uses them the way a player would."""
 
-    def __init__(self, page: FakePage, look: Look | None = None) -> None:
+    def __init__(self, page: FakePage, theme: str = DEFAULT_THEME) -> None:
         self.page = page
         self.saved: list[Any] = []
         store = SimpleNamespace(set=self._save)
-        self.app = SudokuApp(page, store, look or Look())  # type: ignore[arg-type]
+        self.app = SudokuApp(page, store, theme)  # type: ignore[arg-type]
 
     async def _save(self, key: str, value: Any) -> bool:
         self.saved.append(value)
@@ -90,14 +90,10 @@ class Screen:
         if not control.disabled:
             control.on_click(None)
 
-    def choose(self, theme: str | None = None, mode: str | None = None) -> None:
-        """Change the settings while their dialog is open, like Flet does it."""
-        if theme is not None:
-            self.find("theme").value = theme
-            self.find("theme").on_select(None)
-        if mode is not None:
-            self.find("mode").selected = [mode]
-            self.find("mode").on_change(None)
+    def choose(self, theme: str) -> None:
+        """Pick a theme while the settings are open, like Flet does it."""
+        self.find("theme").value = theme
+        self.find("theme").on_select(None)
 
     def press(self, key: str, ctrl: bool = False) -> None:
         event = SimpleNamespace(key=key, ctrl=ctrl, alt=False, meta=False, shift=False)
@@ -148,36 +144,36 @@ def test_starts_with_an_easy_game(screen: Screen, new_games: list[Difficulty]) -
 
 def test_picked_digit_stays_picked_and_fills_cells(screen: Screen) -> None:
     screen.tap("digit-4")
-    assert screen.background("digit-4") == LIGHT.selected
+    assert screen.background("digit-4") == PAPER.selected
     screen.tap("cell-0-2")
     screen.tap("cell-1-7")
     assert screen.text(0, 2) == screen.text(1, 7) == "4"
-    assert screen.background("digit-4") == LIGHT.selected
+    assert screen.background("digit-4") == PAPER.selected
 
 
 def test_tapping_a_digit_in_the_grid_picks_its_button(screen: Screen) -> None:
     screen.tap("digit-4")
     screen.tap("cell-0-0")
-    assert screen.background("digit-5") == LIGHT.selected
-    assert screen.background("digit-4") == LIGHT.cell
+    assert screen.background("digit-5") == PAPER.selected
+    assert screen.background("digit-4") == PAPER.cell
 
 
 def test_picking_another_digit_highlights_its_row_column_and_box(screen: Screen) -> None:
     screen.tap("digit-4")
     screen.tap("cell-0-2")
-    assert screen.background("cell-0-2") == LIGHT.selected
+    assert screen.background("cell-0-2") == PAPER.selected
     screen.tap("digit-8")
-    assert screen.background("cell-0-2") == LIGHT.peer  # There is an 8 in this box.
-    assert screen.background("cell-2-2") == LIGHT.same
-    assert screen.background("digit-8") == LIGHT.selected
+    assert screen.background("cell-0-2") == PAPER.peer  # There is an 8 in this box.
+    assert screen.background("cell-2-2") == PAPER.same
+    assert screen.background("digit-8") == PAPER.selected
 
 
 def test_picking_a_digit_leaves_an_empty_cell(screen: Screen) -> None:
     screen.tap("cell-0-2")
-    assert screen.background("cell-0-2") == LIGHT.selected
+    assert screen.background("cell-0-2") == PAPER.selected
     screen.tap("digit-4")
-    assert screen.background("cell-0-2") != LIGHT.selected
-    assert screen.background("cell-4-0") == LIGHT.same
+    assert screen.background("cell-0-2") != PAPER.selected
+    assert screen.background("cell-4-0") == PAPER.same
 
 
 def test_one_click_erases_the_mistake_and_keeps_the_digit(screen: Screen) -> None:
@@ -186,8 +182,8 @@ def test_one_click_erases_the_mistake_and_keeps_the_digit(screen: Screen) -> Non
     assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
     screen.tap("erase")
     assert screen.text(0, 2) == ""
-    assert screen.background("erase") == LIGHT.cell
-    assert screen.background("digit-1") == LIGHT.selected
+    assert screen.background("erase") == PAPER.cell
+    assert screen.background("digit-1") == PAPER.selected
     assert screen.find("status").value == "Easy \u00b7 Mistakes: 1"
 
 
@@ -216,12 +212,12 @@ def test_finishing_a_digit_moves_on_to_the_next_one(screen: Screen) -> None:
     screen.tap("digit-5")
     for index, digit in enumerate(SOLUTION):
         if digit == "5" and PUZZLE[index] == "0":
-            assert screen.background("digit-5") == LIGHT.selected
+            assert screen.background("digit-5") == PAPER.selected
             last = "cell-{}-{}".format(*divmod(index, 9))
             screen.tap(last)
-    assert screen.background("digit-6") == LIGHT.selected
-    assert screen.background("cell-1-0") == LIGHT.same  # A given 6.
-    assert screen.background(last) != LIGHT.selected
+    assert screen.background("digit-6") == PAPER.selected
+    assert screen.background("cell-1-0") == PAPER.same  # A given 6.
+    assert screen.background(last) != PAPER.selected
 
 
 class TestDoubleTap:
@@ -308,7 +304,7 @@ class TestKeyboard:
     def test_digit_key_keeps_the_cell_to_play_in(self, screen: Screen) -> None:
         screen.tap("cell-0-2")
         screen.press("1")
-        assert screen.background("cell-0-2") == LIGHT.selected
+        assert screen.background("cell-0-2") == PAPER.selected
         screen.press("Enter")
         screen.press("4")
         screen.press("Enter")
@@ -496,11 +492,10 @@ class TestLayout:
 
 
 class TestSettings:
-    def test_starts_with_light_paper(self, screen: Screen) -> None:
-        assert screen.page.bgcolor == THEMES["paper"].light.page
+    def test_starts_with_paper(self, screen: Screen) -> None:
+        assert screen.page.bgcolor == THEMES["paper"].palette.page
         screen.tap("settings")
         assert screen.find("theme").value == "paper"
-        assert screen.find("mode").selected == ["light"]
 
     def test_dropdown_lists_every_theme(self, screen: Screen) -> None:
         screen.tap("settings")
@@ -510,24 +505,20 @@ class TestSettings:
     @pytest.mark.parametrize("key", THEMES)
     def test_change_shows_at_once(self, screen: Screen, key: str) -> None:
         screen.tap("settings")
-        screen.choose(theme=key)
-        dialog = screen.page.dialogs[0]
-        assert screen.page.bgcolor == dialog.bgcolor == THEMES[key].light.page
-        assert screen.page.theme_mode == ft.ThemeMode.LIGHT
-        screen.choose(mode="dark")
-        assert screen.page.bgcolor == dialog.bgcolor == THEMES[key].dark.page
-        assert screen.find("cell-8-0").bgcolor == THEMES[key].dark.cell
-        assert dialog.title.color == THEMES[key].dark.ink
-        assert screen.page.theme_mode == ft.ThemeMode.DARK
-        screen.choose(mode="light")
-        assert screen.page.bgcolor == THEMES[key].light.page
+        screen.choose(key)
+        dialog, palette = screen.page.dialogs[0], THEMES[key].palette
+        assert screen.page.bgcolor == dialog.bgcolor == palette.page
+        assert screen.find("cell-8-0").bgcolor == palette.cell
+        assert dialog.title.color == palette.ink
+        dark = key == "night"
+        assert screen.page.theme_mode == (ft.ThemeMode.DARK if dark else ft.ThemeMode.LIGHT)
 
     def test_game_goes_on_after_a_change(self, screen: Screen, new_games: list[Difficulty]) -> None:
         screen.tap("digit-1")
         screen.tap("cell-0-2")
         game = screen.app.game
         screen.tap("settings")
-        screen.choose(theme="ocean", mode="dark")
+        screen.choose("night")
         screen.press("4")  # Keys do not reach the game under the dialog.
         screen.tap("close")
         assert screen.page.dialogs == []
@@ -537,32 +528,31 @@ class TestSettings:
         screen.press("4")
         assert game.picked == 4
 
-    def test_starts_with_the_saved_look(self, new_games: list[Difficulty]) -> None:
-        screen = Screen(FakePage(), Look("forest", dark=True))
-        assert screen.page.bgcolor == THEMES["forest"].dark.page
+    def test_starts_with_the_saved_theme(self, new_games: list[Difficulty]) -> None:
+        screen = Screen(FakePage(), "night")
+        assert screen.page.bgcolor == THEMES["night"].palette.page
         screen.page.run_tasks()
         screen.tap("settings")
-        assert screen.find("theme").value == "forest"
-        assert screen.find("mode").selected == ["dark"]
+        assert screen.find("theme").value == "night"
 
     def test_every_change_is_saved(self, screen: Screen) -> None:
         screen.tap("settings")
         screen.page.run_tasks()
         assert screen.saved == []
-        screen.choose(theme="ocean", mode="dark")
+        screen.choose("ocean")
+        screen.choose("night")
         screen.page.run_tasks()
-        assert screen.saved == [["ocean", "light"], ["ocean", "dark"]]
+        assert screen.saved == ["ocean", "night"]
 
     def test_next_dialogs_use_the_chosen_theme(self, screen: Screen) -> None:
         screen.press("S")
-        screen.choose(theme="rose", mode="dark")
+        screen.choose("rose")
         screen.tap("close")
         screen.tap("settings")
         assert screen.find("theme").value == "rose"
-        assert screen.find("mode").selected == ["dark"]
         screen.tap("close")
         screen.tap("new-game")
-        assert screen.page.dialogs[0].bgcolor == THEMES["rose"].dark.page
+        assert screen.page.dialogs[0].bgcolor == THEMES["rose"].palette.page
 
     def test_does_not_open_while_generating_or_over_a_dialog(self, screen: Screen) -> None:
         screen.tap("new-game")

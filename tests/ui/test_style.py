@@ -8,7 +8,7 @@ from puzzles import PUZZLE
 from sudoku.core.board import Board
 from sudoku.core.game import Game
 from sudoku.core.rules import peers
-from sudoku.ui.style import LIGHT, THEMES, CellLook, Palette, cell_looks
+from sudoku.ui.style import PAPER, THEMES, CellLook, Palette, cell_looks
 
 
 @pytest.fixture
@@ -17,34 +17,34 @@ def game() -> Game:
 
 
 def look(game: Game, row: int, col: int) -> CellLook:
-    return cell_looks(game, LIGHT)[row, col]
+    return cell_looks(game, PAPER)[row, col]
 
 
-def test_given_is_bold_ink_and_player_digit_is_pen(game: Game) -> None:
+def test_correct_digits_are_bold_and_the_player_ones_are_pen(game: Game) -> None:
     game.pick(4)
     game.tap(0, 2)
     game.pick(1)
     game.select(8, 8)
-    assert look(game, 0, 0) == CellLook("5", LIGHT.cell, LIGHT.ink, bold=True, underline=False)
-    assert look(game, 0, 2) == CellLook("4", LIGHT.cell, LIGHT.pen, bold=False, underline=False)
+    assert look(game, 0, 0) == CellLook("5", PAPER.cell, PAPER.ink, bold=True, underline=False)
+    assert look(game, 0, 2) == CellLook("4", PAPER.cell, PAPER.pen, bold=True, underline=False)
 
 
 def test_empty_cell_has_no_text(game: Game) -> None:
-    assert look(game, 0, 2) == CellLook("", LIGHT.cell, LIGHT.pen, bold=False, underline=False)
+    assert look(game, 0, 2) == CellLook("", PAPER.cell, PAPER.pen, bold=False, underline=False)
 
 
 def test_current_cell_highlights_row_column_and_box(game: Game) -> None:
     game.tap(4, 1)
-    assert look(game, 4, 1).background == LIGHT.selected
+    assert look(game, 4, 1).background == PAPER.selected
     for cell in [(4, 8), (8, 1), (3, 2)]:
-        assert look(game, *cell).background == LIGHT.peer
-    assert look(game, 8, 8).background == LIGHT.cell
+        assert look(game, *cell).background == PAPER.peer
+    assert look(game, 8, 8).background == PAPER.cell
 
 
 def test_picked_digit_is_highlighted_without_a_current_cell(game: Game) -> None:
     game.pick(5)
-    assert look(game, 0, 0).background == LIGHT.same
-    assert look(game, 1, 5).background == LIGHT.same
+    assert look(game, 0, 0).background == PAPER.same
+    assert look(game, 1, 5).background == PAPER.same
 
 
 def test_picked_digit_highlights_the_row_column_and_box_of_one_copy() -> None:
@@ -56,10 +56,10 @@ def test_picked_digit_highlights_the_row_column_and_box_of_one_copy() -> None:
         )
     )
     game.pick(1)
-    looks = cell_looks(game, LIGHT)
+    looks = cell_looks(game, PAPER)
     copies = {(0, 3), (1, 2), (2, 6), (3, 1)}
-    assert {cell for cell in looks if looks[cell].background == LIGHT.same} == copies
-    shaded = {cell for cell in looks if looks[cell].background == LIGHT.peer}
+    assert {cell for cell in looks if looks[cell].background == PAPER.same} == copies
+    shaded = {cell for cell in looks if looks[cell].background == PAPER.peer}
     assert shaded == peers(1, 2)
 
 
@@ -68,16 +68,16 @@ def test_wrongly_placed_digit_highlights_nothing_else(game: Game) -> None:
     game.tap(0, 2)  # Wrong, and in the top left box.
     game.pick(1)
     assert game.selected is None
-    assert look(game, 0, 2).background == LIGHT.wrong
-    assert look(game, 2, 1).background == LIGHT.cell  # In the box of the wrong 1.
-    assert look(game, 2, 5).background == LIGHT.peer  # In the box of the right one.
+    assert look(game, 0, 2).background == PAPER.wrong
+    assert look(game, 2, 1).background == PAPER.cell  # In the box of the wrong 1.
+    assert look(game, 2, 5).background == PAPER.peer  # In the box of the right one.
 
 
 def test_current_cell_hides_the_paths_of_the_picked_digit(game: Game) -> None:
     game.pick(5)
     game.select(4, 1)
-    assert look(game, 0, 8).background == LIGHT.cell
-    assert look(game, 4, 8).background == LIGHT.peer
+    assert look(game, 0, 8).background == PAPER.cell
+    assert look(game, 4, 8).background == PAPER.peer
 
 
 def test_only_the_wrong_digit_turns_red(game: Game) -> None:
@@ -85,17 +85,17 @@ def test_only_the_wrong_digit_turns_red(game: Game) -> None:
     game.tap(0, 2)
     game.select(8, 0)
     wrong = look(game, 0, 2)
-    assert wrong == CellLook("5", LIGHT.wrong, LIGHT.wrong_ink, bold=False, underline=True)
+    assert wrong == CellLook("5", PAPER.wrong, PAPER.wrong_ink, bold=False, underline=True)
     # The given 5 in the same row is correct, so it keeps its ink.
-    assert look(game, 0, 0).color == LIGHT.ink
+    assert look(game, 0, 0).color == PAPER.ink
     assert not look(game, 0, 0).underline
 
 
 def test_current_cell_stays_yellow_when_wrong(game: Game) -> None:
     game.pick(5)
     game.tap(0, 2)
-    assert look(game, 0, 2).background == LIGHT.selected
-    assert look(game, 0, 2).color == LIGHT.wrong_ink
+    assert look(game, 0, 2).background == PAPER.selected
+    assert look(game, 0, 2).color == PAPER.wrong_ink
     assert look(game, 0, 2).underline
 
 
@@ -110,11 +110,7 @@ def contrast(first: str, second: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
-ALL_PALETTES = [
-    pytest.param(palette, id=f"{theme.name}-{mode}")
-    for theme in THEMES.values()
-    for mode, palette in [("light", theme.light), ("dark", theme.dark)]
-]
+ALL_PALETTES = [pytest.param(theme.palette, id=theme.name) for theme in THEMES.values()]
 
 
 @pytest.mark.parametrize("palette", ALL_PALETTES)
@@ -139,8 +135,10 @@ def test_mistakes_are_red(palette: Palette) -> None:
         assert red > ratio * max(green, blue)
 
 
-def test_themes_are_named_and_light_is_lighter_than_dark() -> None:
+def test_only_night_is_dark() -> None:
     names = [theme.name for theme in THEMES.values()]
-    assert names == ["Paper", "Ocean", "Forest", "Rose", "High contrast"]
+    assert names == ["Paper", "Ocean", "Forest", "Rose", "Night"]
     for theme in THEMES.values():
-        assert luminance(theme.light.page) > 0.5 > 0.1 > luminance(theme.dark.page)
+        brightness = luminance(theme.palette.page)
+        assert brightness < 0.1 if theme.dark else brightness > 0.5
+    assert [theme.name for theme in THEMES.values() if theme.dark] == ["Night"]

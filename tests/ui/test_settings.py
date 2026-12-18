@@ -1,4 +1,4 @@
-"""Tests for remembering the look between runs."""
+"""Tests for remembering the theme between runs."""
 
 import asyncio
 from typing import Any
@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from sudoku.ui import settings
-from sudoku.ui.settings import Look, load_look, save_look
+from sudoku.ui.settings import DEFAULT_THEME, load_theme, save_theme
 from sudoku.ui.style import THEMES
 
 
@@ -34,25 +34,21 @@ class BrokenStore:
 
 
 @pytest.mark.parametrize("theme", THEMES)
-@pytest.mark.parametrize("dark", [False, True])
-def test_saved_look_is_loaded_again(theme: str, dark: bool) -> None:
+def test_saved_theme_is_loaded_again(theme: str) -> None:
     store = FakeStore()
-    asyncio.run(save_look(store, Look(theme, dark)))
-    assert asyncio.run(load_look(store)) == Look(theme, dark)
+    asyncio.run(save_theme(store, theme))
+    assert asyncio.run(load_theme(store)) == theme
     assert len(store.keys) == 1
 
 
-@pytest.mark.parametrize(
-    "saved",
-    [None, [], ["ocean"], ["gone", "dark"], ["ocean", "gray"], [1, "dark"], "ocean", 5],
-)
-def test_first_start_or_damaged_settings_give_light_paper(saved: Any) -> None:
-    assert asyncio.run(load_look(FakeStore(saved))) == Look("paper", dark=False)
+@pytest.mark.parametrize("saved", [None, "", "gone", "contrast", 5, ["ocean", "dark"], ["ocean"]])
+def test_first_start_or_unknown_settings_give_paper(saved: Any) -> None:
+    assert asyncio.run(load_theme(FakeStore(saved))) == "paper"
 
 
 def test_game_works_without_a_store() -> None:
-    assert asyncio.run(load_look(BrokenStore())) == Look()
-    asyncio.run(save_look(BrokenStore(), Look("ocean")))
+    assert asyncio.run(load_theme(BrokenStore())) == DEFAULT_THEME
+    asyncio.run(save_theme(BrokenStore(), "ocean"))
 
 
 def test_game_starts_when_the_store_never_answers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -60,15 +56,9 @@ def test_game_starts_when_the_store_never_answers(monkeypatch: pytest.MonkeyPatc
         async def get(self, key: str) -> Any:
             await asyncio.Event().wait()
 
-    async def load() -> Look:
+    async def load() -> str:
         async with asyncio.timeout(1):  # Fail instead of hanging.
-            return await load_look(SilentStore())
+            return await load_theme(SilentStore())
 
     monkeypatch.setattr(settings, "_LOAD_TIMEOUT", 0.01, raising=False)
-    assert asyncio.run(load()) == Look()
-
-
-def test_palette_of_another_theme_keeps_the_mode() -> None:
-    look = Look("ocean", dark=True)
-    assert look.palette() == THEMES["ocean"].dark
-    assert look.palette("rose") == THEMES["rose"].dark
+    assert asyncio.run(load()) == DEFAULT_THEME

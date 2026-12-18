@@ -15,6 +15,7 @@ from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.ui import app as app_module
 from sudoku.ui.app import SudokuApp
+from sudoku.ui.settings import Look
 from sudoku.ui.style import LIGHT, THEMES
 
 ALMOST_SOLVED = SOLUTION[:2] + "0" + SOLUTION[3:]  # (0, 2) needs a 4.
@@ -68,9 +69,15 @@ def walk(control: Any) -> Iterator[ft.Control]:
 class Screen:
     """Finds controls by key and uses them the way a player would."""
 
-    def __init__(self, page: FakePage) -> None:
+    def __init__(self, page: FakePage, look: Look | None = None) -> None:
         self.page = page
-        self.app = SudokuApp(page)  # type: ignore[arg-type]
+        self.saved: list[Any] = []
+        store = SimpleNamespace(set=self._save)
+        self.app = SudokuApp(page, store, look or Look())  # type: ignore[arg-type]
+
+    async def _save(self, key: str, value: Any) -> bool:
+        self.saved.append(value)
+        return True
 
     def find(self, key: str) -> Any:
         places = [*self.page.controls, *self.page.dialogs[-1:]]
@@ -529,6 +536,22 @@ class TestSettings:
         assert (game.picked, game.selected, game.mistakes) == (1, (0, 2), 1)
         screen.press("4")
         assert game.picked == 4
+
+    def test_starts_with_the_saved_look(self, new_games: list[Difficulty]) -> None:
+        screen = Screen(FakePage(), Look("forest", dark=True))
+        assert screen.page.bgcolor == THEMES["forest"].dark.page
+        screen.page.run_tasks()
+        screen.tap("settings")
+        assert screen.find("theme").value == "forest"
+        assert screen.find("mode").selected == ["dark"]
+
+    def test_every_change_is_saved(self, screen: Screen) -> None:
+        screen.tap("settings")
+        screen.page.run_tasks()
+        assert screen.saved == []
+        screen.choose(theme="ocean", mode="dark")
+        screen.page.run_tasks()
+        assert screen.saved == [["ocean", "light"], ["ocean", "dark"]]
 
     def test_next_dialogs_use_the_chosen_theme(self, screen: Screen) -> None:
         screen.press("S")

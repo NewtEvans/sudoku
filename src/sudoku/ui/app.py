@@ -10,7 +10,8 @@ from sudoku.core.board import CELLS, SIZE, Board
 from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
-from sudoku.ui.style import THEMES, Palette, Theme, cell_looks
+from sudoku.ui.settings import Look, Store, load_look, save_look
+from sudoku.ui.style import THEMES, Palette, cell_looks
 
 _MARGIN = 12  # Around the whole screen.
 _GAP = 12  # Between the parts of the screen.
@@ -36,11 +37,13 @@ _ARROWS = {
 }
 
 
-def main(page: ft.Page) -> None:
+async def main(page: ft.Page) -> None:
     page.title = "Sudoku"
     page.window.width, page.window.height = 440, 820
     page.window.min_width, page.window.min_height = 340, 600
-    SudokuApp(page)
+    store = ft.SharedPreferences()
+    # Loaded before anything is drawn, so that the default colors do not flash.
+    SudokuApp(page, store, await load_look(store))
 
 
 def run() -> None:
@@ -48,15 +51,15 @@ def run() -> None:
 
 
 class SudokuApp:
-    def __init__(self, page: ft.Page) -> None:
+    def __init__(self, page: ft.Page, store: Store, look: Look) -> None:
         self.page = page
         self.game = Game(Board.from_string("0" * CELLS))  # Shown until the first puzzle.
         self._difficulty = Difficulty.EASY
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
         self._win_shown = False
-        self._theme = "paper"
-        self._dark = False
+        self._store = store
+        self._look = look
         self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
 
         self._build()
@@ -203,7 +206,7 @@ class SudokuApp:
         self._content.width = content_width
 
         # Parts that Flet colors by itself, such as shadows and arrows in lists.
-        self.page.theme_mode = ft.ThemeMode.DARK if self._dark else ft.ThemeMode.LIGHT
+        self.page.theme_mode = ft.ThemeMode.DARK if self._look.dark else ft.ThemeMode.LIGHT
         self.page.bgcolor = palette.page
         self._title.color = self._status.color = palette.ink
         self._status.value = (
@@ -225,10 +228,7 @@ class SudokuApp:
         self.page.update()
 
     def _palette(self) -> Palette:
-        return self._variant(THEMES[self._theme])
-
-    def _variant(self, theme: Theme) -> Palette:
-        return theme.dark if self._dark else theme.light
+        return self._look.palette()
 
     def _sizes(self) -> tuple[int, int, int]:
         """Return the content width, cell size and button height that fit the window."""
@@ -321,7 +321,7 @@ class SudokuApp:
         theme = ft.Dropdown(
             key="theme",
             label="Theme",
-            value=self._theme,
+            value=self._look.theme,
             width=240,
             menu_width=240,
             options=[ft.DropdownOption(key=key, text=t.name) for key, t in THEMES.items()],
@@ -332,7 +332,7 @@ class SudokuApp:
                 ft.Segment("light", label=ft.Text("Light")),
                 ft.Segment("dark", label=ft.Text("Dark")),
             ],
-            selected=["dark" if self._dark else "light"],
+            selected=["dark" if self._look.dark else "light"],
             show_selected_icon=False,
         )
         close = ft.TextButton(
@@ -349,7 +349,7 @@ class SudokuApp:
             dialog.title.color = palette.ink
             _paint_dropdown(theme, palette)
             for option in theme.options:
-                option.leading_icon = _sample(self._variant(THEMES[option.key]))
+                option.leading_icon = _sample(self._look.palette(option.key))
             mode.style = _button_style(palette)
             mode.style.visual_density = ft.VisualDensity.STANDARD  # Not smaller on a desktop.
             mode.style.bgcolor = {
@@ -359,10 +359,10 @@ class SudokuApp:
             close.style = ft.ButtonStyle(color=palette.ink)
 
         def change() -> None:
-            self._theme = theme.value
-            self._dark = mode.selected == ["dark"]
+            self._look = Look(theme.value, mode.selected == ["dark"])
             paint()
             self._refresh()
+            self.page.run_task(save_look, self._store, self._look)
 
         theme.on_select = mode.on_change = lambda _: change()
         paint()

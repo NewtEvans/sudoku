@@ -862,6 +862,37 @@ class TestTimer:
         self.wait(screen, clock, 2)
         assert screen.find("time").value == "0:02"
 
+    @pytest.mark.parametrize("use", [lambda s: s.press("P"), lambda s: s.tap("notes")])
+    def test_turning_notes_on_starts_it_again(
+        self, screen: Screen, clock: SimpleNamespace, use: Callable[[Screen], None]
+    ) -> None:
+        self.lifecycle(screen, ft.AppLifecycleState.HIDE)
+        use(screen)
+        self.wait(screen, clock, 2)
+        assert screen.find("time").value == "0:02"
+
+    @pytest.mark.parametrize(
+        ("button", "close"),
+        [
+            ("settings", lambda s: s.tap("close")),
+            ("new-game", lambda s: s.tap("cancel")),
+            ("settings", lambda s: s.page.pop_dialog()),  # A tap outside.
+        ],
+    )
+    def test_closing_a_dialog_starts_it_again(
+        self,
+        screen: Screen,
+        clock: SimpleNamespace,
+        button: str,
+        close: Callable[[Screen], None],
+    ) -> None:
+        screen.tap(button)
+        self.lifecycle(screen, ft.AppLifecycleState.HIDE)
+        self.wait(screen, clock, 30)
+        close(screen)
+        self.wait(screen, clock, 2)
+        assert screen.find("time").value == "0:02"
+
 
 class TestNotes:
     def shown(self, screen: Screen, row: int, col: int) -> str:

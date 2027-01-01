@@ -82,6 +82,13 @@ class Screen:
         store = SimpleNamespace(set=self._save)
         self.app = SudokuApp(page, store, theme, saved)  # type: ignore[arg-type]
 
+    @classmethod
+    def resumed(cls, saved: tuple[Game, Difficulty]) -> "Screen":
+        """Start with a saved game and choose to go on with it."""
+        screen = cls(FakePage(), saved=saved)
+        screen.tap("continue")
+        return screen
+
     async def _save(self, key: str, value: Any) -> bool:
         {"sudoku.theme": self.saved_themes, "sudoku.game": self.saved_games}[key].append(value)
         return True
@@ -576,7 +583,7 @@ class TestSavedGame:
     def restart(self, screen: Screen) -> Screen:
         """Start the app again with what the last run saved."""
         screen.page.run_tasks()
-        again = Screen(FakePage(), saved=from_text(screen.saved_games[-1]))
+        again = Screen.resumed(from_text(screen.saved_games[-1]))
         again.page.run_tasks()
         return again
 
@@ -663,6 +670,75 @@ class TestSavedGame:
         assert screen.page.dialogs == []
         assert screen.text(0, 2) == ""
         assert screen.find("status").value == "Hard \u00b7 Mistakes: 0"
+
+
+class TestResumeDialog:
+    @pytest.fixture
+    def clock(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(app_module, "monotonic", lambda: clock.now)
+        return clock
+
+    @pytest.fixture
+    def screen(self, clock: SimpleNamespace, new_games: list[Difficulty]) -> Screen:
+        """The app just started with a saved game of 10:51 and one mistake."""
+        game = Game(Board.from_string(PUZZLE))
+        game.pick(1)
+        game.tap(0, 2)
+        game.add_time(651)
+        return Screen(FakePage(), saved=(game, Difficulty.MEDIUM))
+
+    def wait(self, screen: Screen, clock: SimpleNamespace, seconds: int) -> None:
+        for _ in range(seconds):
+            clock.now += 1
+            screen.app.tick()
+
+    def test_shows_the_saved_game(self, screen: Screen) -> None:
+        assert len(screen.page.dialogs) == 1
+        assert screen.find("saved-game").value == "Medium \u00b7 Mistakes: 1"
+        assert screen.find("saved-time").value == "Time: 10:51"
+
+    def test_time_stands_still_until_the_player_goes_on(
+        self, screen: Screen, clock: SimpleNamespace
+    ) -> None:
+        self.wait(screen, clock, 30)
+        assert screen.find("time").value == "10:51"
+        screen.tap("continue")
+        assert screen.page.dialogs == []
+        self.wait(screen, clock, 2)
+        assert screen.find("time").value == "10:53"
+        assert screen.text(0, 2) == "1"
+
+    def test_tap_outside_goes_on(self, screen: Screen, clock: SimpleNamespace) -> None:
+        screen.page.pop_dialog()
+        self.wait(screen, clock, 2)
+        assert screen.find("time").value == "10:53"
+
+    def test_new_game_starts_from_zero(
+        self, screen: Screen, clock: SimpleNamespace, new_games: list[Difficulty]
+    ) -> None:
+        screen.tap("choose-hard")
+        screen.page.run_tasks()
+        assert new_games == [Difficulty.HARD]
+        assert screen.page.dialogs == []
+        assert screen.find("time").value == "0:00"
+        assert screen.text(0, 2) == ""
+        assert from_text(screen.saved_games[-1])[1] == Difficulty.HARD
+
+    def test_saved_game_is_left_alone_until_the_player_chooses(
+        self, screen: Screen, clock: SimpleNamespace, new_games: list[Difficulty]
+    ) -> None:
+        self.wait(screen, clock, 30)
+        screen.press("N")  # Keys do nothing under a dialog.
+        screen.press("4")
+        screen.page.run_tasks()
+        assert (new_games, screen.saved_games) == ([], [])
+        assert len(screen.page.dialogs) == 1
+
+    def test_first_start_asks_nothing(self, new_games: list[Difficulty]) -> None:
+        screen = Screen(FakePage())
+        screen.page.run_tasks()
+        assert screen.page.dialogs == []
 
 
 @pytest.mark.parametrize(
@@ -755,7 +831,7 @@ class TestTimer:
         self, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         game = Game(Board.from_string(ALMOST_SOLVED))
-        screen = Screen(FakePage(), saved=(game, Difficulty.EASY))
+        screen = Screen.resumed((game, Difficulty.EASY))
         screen.tap("digit-4")
         self.wait(screen, clock, 61)
         clock.now += 1
@@ -770,7 +846,7 @@ class TestTimer:
         screen.page.run_tasks()
         self.wait(screen, clock, 65)  # No move since, only waiting.
         screen.page.run_tasks()
-        again = Screen(FakePage(), saved=from_text(screen.saved_games[-1]))
+        again = Screen.resumed(from_text(screen.saved_games[-1]))
         assert 55 <= again.app.game.seconds <= 65
         before = again.app.game.seconds
         self.wait(again, clock, 1)
@@ -987,7 +1063,7 @@ class TestNotes:
         screen.tap("digit-4")
         screen.tap("cell-0-2")
         screen.page.run_tasks()
-        again = Screen(FakePage(), saved=from_text(screen.saved_games[-1]))
+        again = Screen.resumed(from_text(screen.saved_games[-1]))
         assert self.shown(again, 0, 2) == "4"
         assert not self.is_on(again)
 

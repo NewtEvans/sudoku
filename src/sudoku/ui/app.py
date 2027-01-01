@@ -59,7 +59,7 @@ class SudokuApp:
     def __init__(
         self, page: ft.Page, store: Store, theme: str, saved: tuple[Game, Difficulty] | None
     ) -> None:
-        """Go on with the saved game, or start a new one if there is none or it is finished."""
+        """Offer to go on with the saved game. Start one if there is none or it is finished."""
         self.page = page
         self.game = Game(Board.from_string("0" * CELLS))  # Shown until the first puzzle.
         self._difficulty = Difficulty.EASY
@@ -94,6 +94,7 @@ class SudokuApp:
                 self.game = game
                 self._is_stored, self._saved_seconds = True, game.seconds
                 self._refresh()
+                self._ask_resume()
                 return
         # Not saved until the player changes something: an older game may be stored
         # that could not be read this time.
@@ -290,11 +291,7 @@ class SudokuApp:
         self.page.bgcolor = palette.page
         self._title.color = self._time.color = self._status.color = palette.ink
         self._time.value = format_time(self.game.seconds)
-        self._status.value = (
-            "Generating..."
-            if self._busy
-            else f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
-        )
+        self._status.value = "Generating..." if self._busy else self._summary()
         for button in (self._new_game, self._gear, self._erase_button):
             _paint(button, palette, disabled=self._busy)
         self._erase_button.height = button_height
@@ -583,16 +580,6 @@ class SudokuApp:
         if self._busy or self._dialog is not None:
             return
         palette = self._palette()
-        choices = [
-            ft.OutlinedButton(
-                _name(difficulty),
-                key=f"choose-{difficulty.name.lower()}",
-                height=_CHOICE,
-                style=_button_style(palette),
-                on_click=lambda _, difficulty=difficulty: self._choose(difficulty),
-            )
-            for difficulty in Difficulty
-        ]
         cancel = ft.TextButton(
             "Close" if self.game.is_won else "Cancel",
             key="cancel",
@@ -601,23 +588,59 @@ class SudokuApp:
             on_click=lambda _: self._close_dialog(),
         )
         results = [
-            ft.Text(
-                f"Time: {format_time(self.game.seconds)}",
-                key="result-time",
-                size=15,
-                color=palette.ink,
-            ),
-            ft.Text(_mistakes(self.game), key="result", size=15, color=palette.ink),
+            self._dialog_text(f"Time: {format_time(self.game.seconds)}", "result-time"),
+            self._dialog_text(_mistakes(self.game), "result"),
         ]
         self._open_dialog(
             title,
             [
                 *(results if self.game.is_won else []),
-                ft.Text("Choose the next puzzle:", size=15, color=palette.ink),
-                *choices,
+                self._dialog_text("Choose the next puzzle:"),
+                *self._choices(),
                 cancel,
             ],
         )
+
+    def _ask_resume(self) -> None:
+        """Show what was saved, so that the time does not start at a surprising value.
+
+        The time stands still until the player answers. A tap outside goes on.
+        """
+        self._open_dialog(
+            "Continue game?",
+            [
+                self._dialog_text(self._summary(), "saved-game"),
+                self._dialog_text(f"Time: {format_time(self.game.seconds)}", "saved-time"),
+                ft.OutlinedButton(
+                    "Continue",
+                    key="continue",
+                    height=_CHOICE,
+                    style=_button_style(self._palette(), picked=True),
+                    on_click=lambda _: self._close_dialog(),
+                ),
+                self._dialog_text("Or start a new puzzle:"),
+                *self._choices(),
+            ],
+        )
+
+    def _choices(self) -> list[ft.Control]:
+        """Build a button for each difficulty that starts a new game."""
+        return [
+            ft.OutlinedButton(
+                _name(difficulty),
+                key=f"choose-{difficulty.name.lower()}",
+                height=_CHOICE,
+                style=_button_style(self._palette()),
+                on_click=lambda _, difficulty=difficulty: self._choose(difficulty),
+            )
+            for difficulty in Difficulty
+        ]
+
+    def _dialog_text(self, text: str, key: str | None = None) -> ft.Text:
+        return ft.Text(text, key=key, size=15, color=self._palette().ink)
+
+    def _summary(self) -> str:
+        return f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
 
     def _open_dialog(self, title: str, controls: list[ft.Control]) -> ft.AlertDialog:
         palette = self._palette()
@@ -760,11 +783,11 @@ def _dialog_shape(palette: Palette) -> ft.OutlinedBorder:
     return ft.RoundedRectangleBorder(radius=12, side=ft.BorderSide(1, palette.line))
 
 
-def _button_style(palette: Palette) -> ft.ButtonStyle:
+def _button_style(palette: Palette, picked: bool = False) -> ft.ButtonStyle:
     """Make the buttons in the dialog look like the ones on the game screen."""
     return ft.ButtonStyle(
         color=palette.ink,
-        bgcolor=palette.cell,
+        bgcolor=palette.selected if picked else palette.cell,
         side=ft.BorderSide(1, palette.line),
         shape=ft.RoundedRectangleBorder(radius=8),
         text_style=ft.TextStyle(size=15, weight=ft.FontWeight.W_600),

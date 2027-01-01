@@ -481,6 +481,7 @@ class SudokuApp:
 
     def _toggle_notes(self) -> None:
         if not self._busy:
+            self._set_visible(True)
             self._noting = not self._noting
             self._refresh()
 
@@ -648,14 +649,14 @@ class SudokuApp:
 
     def _close_dialog(self) -> None:
         if self._dialog is not None:
-            self._count_time()
+            self._set_visible(True)
             self._dialog = None
             self.page.pop_dialog()
 
     def _forget_dialog(self, dialog: ft.AlertDialog) -> None:
         # Flet reports a closed dialog late, when another one may be open already.
         if self._dialog is dialog:
-            self._count_time()
+            self._set_visible(True)  # The player tapped outside.
             self._dialog = None
             if self.game.is_won and not self._win_shown:
                 self._show_win()  # Won while the dialog was still closing.

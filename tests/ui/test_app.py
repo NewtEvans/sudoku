@@ -473,6 +473,12 @@ class TestWin:
 
 
 class TestLayout:
+    def test_no_row_uses_baseline(self, screen: Screen) -> None:
+        """Flet before 1.1, like the Flet app on a phone, then draws a blank page."""
+        rows = [c for place in screen.page.controls for c in walk(place) if isinstance(c, ft.Row)]
+        assert rows
+        assert all(r.vertical_alignment != ft.CrossAxisAlignment.BASELINE for r in rows)
+
     @pytest.mark.parametrize(
         ("width", "height"), [(320, 568), (360, 640), (412, 915), (1280, 800), (740, 360)]
     )

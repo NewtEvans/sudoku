@@ -113,7 +113,13 @@ class SudokuApp:
             expand=True,
             expand_loose=True,
         )
-        self._time = ft.Text(key="time", size=15, weight=ft.FontWeight.W_600, max_lines=1)
+        self._time = ft.Text(
+            key="time",
+            size=15,
+            weight=ft.FontWeight.W_600,
+            max_lines=1,
+            margin=ft.Margin.only(bottom=3),  # Puts it on the baseline of the title.
+        )
         self._status = ft.Text(
             key="status", size=13, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS
         )
@@ -131,7 +137,8 @@ class SudokuApp:
                         ft.Row(
                             [self._title, self._time],
                             spacing=_PAD_GAP,
-                            vertical_alignment=ft.CrossAxisAlignment.BASELINE,
+                            # Not BASELINE: Flet before 1.1 then draws a blank page.
+                            vertical_alignment=ft.CrossAxisAlignment.END,
                         ),
                         self._status,
                     ],

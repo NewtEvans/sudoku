@@ -161,7 +161,7 @@ def _cell_look(
     digit = game.get(row, col)
     given = game.is_given(row, col)
     wrong = game.is_wrong(row, col)
-    if wrong:
+    if wrong or (row, col) in game.clashes:
         color = palette.wrong_ink
     else:
         color = palette.ink if given else palette.pen
@@ -178,7 +178,7 @@ def _cell_look(
 def _background(game: Game, row: int, col: int, palette: Palette, paths: frozenset[Cell]) -> str:
     if game.selected == (row, col):
         return palette.selected
-    if game.is_wrong(row, col):
+    if game.is_wrong(row, col) or (row, col) in game.clashes:
         return palette.wrong
     digit = game.get(row, col)
     if digit != EMPTY and digit == game.picked:

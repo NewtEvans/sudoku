@@ -424,19 +424,19 @@ class TestNotes:
         same = [(0, 8), (8, 2), (2, 0)]  # Row, column and box.
         for digit in (RIGHT, 2):
             game.pick(digit)
-            for cell in [*same, (4, 4), CELL]:
+            for cell in [*same, (1, 7), CELL]:
                 game.note(*cell)
         game.pick(RIGHT)
         game.tap(*CELL)
-        assert game.noted == {(0, 8): {2}, (8, 2): {2}, (2, 0): {2}, (4, 4): {2, 4}}
+        assert game.noted == {(0, 8): {2}, (8, 2): {2}, (2, 0): {2}, (1, 7): {2, 4}}
 
     def test_mistake_only_hides_the_notes(self, game: Game) -> None:
         game.pick(WRONG)
         game.note(*CELL)
-        game.note(0, 8)
+        game.note(0, 6)
         game.tap(*CELL)
         assert game.notes(*CELL) == set()
-        assert game.notes(0, 8) == {WRONG}
+        assert game.notes(0, 6) == {WRONG}
         game.erase()
         assert game.notes(*CELL) == {WRONG}
 
@@ -447,6 +447,41 @@ class TestNotes:
         game.select(*CELL)
         game.erase()
         assert game.noted == {(0, 8): {4}}
+
+    def test_digit_used_in_the_row_column_or_box_is_refused(self, game: Game) -> None:
+        for digit, cell, clashes in [
+            (7, CELL, {(0, 4)}),  # Row.
+            (8, (7, 2), {(2, 2)}),  # Column.
+            (6, CELL, {(1, 0)}),  # Box.
+            (5, (0, 5), {(0, 0), (1, 5)}),  # More than one.
+        ]:
+            game.pick(digit)
+            game.note(*cell)
+            assert game.clashes == clashes
+            assert game.selected == cell
+        assert (game.noted, game.mistakes) == ({}, 0)
+
+    def test_clashes_last_until_the_next_action(self, game: Game) -> None:
+        for action in (
+            lambda: game.pick(4),
+            lambda: game.select(8, 0),
+            lambda: game.erase(),
+            lambda: game.tap(*CELL),
+        ):
+            game.pick(7)
+            game.note(*CELL)
+            assert game.clashes == {(0, 4)}
+            action()
+            assert game.clashes == set()
+
+    def test_mistake_does_not_refuse_a_note(self, game: Game) -> None:
+        # The digit may well belong there, and the mistake is red already.
+        game.pick(2)
+        game.tap(*CELL)
+        assert game.is_wrong(*CELL)
+        game.note(0, 8)
+        assert game.notes(0, 8) == {2}
+        assert game.clashes == set()
 
     def test_finished_digit_can_not_be_noted(self) -> None:
         # The 4 is finished, (0, 0) still needs a 5.

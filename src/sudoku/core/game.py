@@ -29,6 +29,7 @@ class Game:
         self._mistakes: set[tuple[Cell, int]] = set()
         self._seconds = 0.0
         self._notes: dict[Cell, set[int]] = {}  # Never an empty set.
+        self._clashes: frozenset[Cell] = frozenset()
 
     @classmethod
     def new(cls, difficulty: Difficulty, rng: Random | None = None) -> Game:
@@ -158,6 +159,11 @@ class Game:
         """The notes of every cell that has any, also the hidden ones."""
         return {cell: frozenset(digits) for cell, digits in self._notes.items()}
 
+    @property
+    def clashes(self) -> frozenset[Cell]:
+        """The cells whose digits refused the last note, until the next action."""
+        return self._clashes
+
     def remaining(self, digit: int) -> int:
         """Count the cells that still need this digit. Wrongly placed ones do not help."""
         return sum(
@@ -175,6 +181,7 @@ class Game:
         if not 1 <= digit <= SIZE:
             raise ValueError(f"digit must be 1-{SIZE}, got {digit}")
         self._picked = digit
+        self._clashes = frozenset()
         if self._selected is not None:
             playable = self._board.get(*self._selected) == EMPTY or self.is_wrong(*self._selected)
             if not (keep_cell and playable):
@@ -184,6 +191,7 @@ class Game:
         """Move to a cell without changing it."""
         self._board.get(row, col)  # Raises for a cell outside the board.
         self._selected = self._position = (row, col)
+        self._clashes = frozenset()
 
     def tap(self, row: int, col: int) -> None:
         """Place the picked digit in a cell.
@@ -215,6 +223,8 @@ class Game:
     def note(self, row: int, col: int) -> None:
         """Add the picked digit to the notes of an empty cell, or remove it.
 
+        A digit that its row, column or box already has is refused, see clashes.
+        Mistakes do not count there, because the digit may still belong here.
         A correct digit is picked, like in tap(). A mistake is only selected.
         """
         self.select(row, col)
@@ -224,8 +234,14 @@ class Game:
             return
         elif self._picked in self.notes(row, col):
             self._remove_note((row, col), self._picked)
-        elif self.remaining(self._picked) > 0:
-            self._notes.setdefault((row, col), set()).add(self._picked)
+        else:
+            self._clashes = frozenset(
+                cell
+                for cell in peers(row, col)
+                if self._board.get(*cell) == self._picked and self._is_right(*cell)
+            )
+            if not self._clashes:
+                self._notes.setdefault((row, col), set()).add(self._picked)
 
     def _remove_note(self, cell: Cell, digit: int) -> None:
         digits = self._notes.get(cell, set())
@@ -242,6 +258,7 @@ class Game:
 
     def erase(self) -> None:
         """Clear the mistake in the current cell, or the notes if it is empty."""
+        self._clashes = frozenset()
         if self._selected is None:
             return
         if self.is_wrong(*self._selected):

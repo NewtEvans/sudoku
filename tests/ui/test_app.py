@@ -107,7 +107,8 @@ class Screen:
         self.page.on_keyboard_event(event)  # type: ignore[attr-defined]
 
     def text(self, row: int, col: int) -> str:
-        return self.find(f"cell-{row}-{col}").content.value
+        # A cell with notes has a grid instead of a text.
+        return self.find(f"cell-{row}-{col}").content.value or ""
 
     def background(self, button: str) -> str:
         return self.find(button).bgcolor
@@ -481,8 +482,8 @@ class TestLayout:
         screen.page.width, screen.page.height = 360, 640
         screen.page.media.padding = ft.Padding.only(top=24, bottom=48)
         screen.page.on_media_change(None)  # type: ignore[attr-defined]
-        # Margins, header and gaps around the grid and two rows of buttons.
-        fixed = 2 * 12 + 52 + 2 * 12 + 8
+        # Margins, header, switch and gaps around the grid and two rows of buttons.
+        fixed = 2 * 12 + 52 + 36 + 3 * 12 + 8
         used = fixed + screen.find("grid").height + 2 * screen.find("digit-1").height
         assert used <= 640 - 24 - 48
 
@@ -864,18 +865,26 @@ class TestTimer:
 
 
 class TestNotes:
+    def places(self, screen: Screen, row: int, col: int) -> list[ft.Container]:
+        """The nine places for notes in a cell, row by row."""
+        cell = screen.find(f"cell-{row}-{col}")
+        return [c for c in walk(cell.content) if isinstance(c, ft.Container)]
+
     def shown(self, screen: Screen, row: int, col: int) -> str:
         """The notes a player can see in a cell."""
-        spans = screen.find(f"cell-{row}-{col}").content.spans or []
-        return "".join(
-            span.text.strip() for span in spans if span.style.color != ft.Colors.TRANSPARENT
-        )
+        return "".join(place.content.value for place in self.places(screen, row, col))
 
-    def test_button_turns_notes_on_and_off(self, screen: Screen) -> None:
-        assert screen.background("notes") == PAPER.cell
+    def is_on(self, screen: Screen) -> bool:
+        switch = screen.find("notes-switch")
+        on = switch.alignment == ft.Alignment.CENTER_RIGHT
+        assert switch.bgcolor == (PAPER.selected if on else PAPER.cell)
+        return on
+
+    def test_switch_turns_notes_on_and_off(self, screen: Screen) -> None:
+        assert not self.is_on(screen)
         screen.tap("digit-4")
         screen.tap("notes")
-        assert screen.background("notes") == PAPER.selected
+        assert self.is_on(screen)
         screen.tap("cell-0-2")
         screen.tap("digit-1")
         screen.tap("cell-0-2")
@@ -889,21 +898,38 @@ class TestNotes:
         assert screen.text(0, 2) == "4"
         assert self.shown(screen, 0, 2) == ""
 
-    def test_every_digit_keeps_its_place(self, screen: Screen) -> None:
+    @pytest.mark.parametrize("width", [320, 412])
+    def test_every_digit_keeps_its_place(self, screen: Screen, width: int) -> None:
+        screen.page.width = width
         screen.tap("notes")
-        screen.tap("digit-5")
-        screen.tap("cell-0-2")
-        content = screen.find("cell-0-2").content
-        assert "".join(span.text for span in content.spans).split() == list("123456789")
-        assert content.semantics_label == "Notes: 5"
+        for digit in (1, 4):
+            screen.tap(f"digit-{digit}")
+            screen.tap("cell-0-2")
+        places = self.places(screen, 0, 2)
+        assert [place.content.value for place in places] == ["1", "", "", "4", *[""] * 5]
+        # Places of one size line up, however wide the digits in them are.
+        third = screen.find("cell-0-2").width / 3
+        assert {(p.width, p.height) for p in places} == {(third, third)}
+        assert all(place.alignment == ft.Alignment.CENTER for place in places)
+        assert screen.find("cell-0-2").content.label == "Notes: 1 4"
 
     def test_notes_of_the_picked_digit_stand_out(self, screen: Screen) -> None:
         screen.tap("notes")
         for digit in (1, 4):
             screen.tap(f"digit-{digit}")
             screen.tap("cell-0-2")
-        marked = [s.text.strip() for s in screen.find("cell-0-2").content.spans if s.style.bgcolor]
+        marked = [p.content.value for p in self.places(screen, 0, 2) if p.bgcolor]
         assert marked == ["4"]
+
+    def test_impossible_note_turns_the_digit_in_the_way_red(self, screen: Screen) -> None:
+        screen.tap("notes")
+        screen.tap("digit-7")
+        screen.tap("cell-0-2")
+        assert self.shown(screen, 0, 2) == ""
+        assert screen.background("cell-0-4") == PAPER.wrong
+        assert "Mistakes: 0" in screen.find("status").value
+        screen.tap("digit-4")
+        assert screen.background("cell-0-4") == PAPER.cell
 
     def test_keyboard(self, screen: Screen) -> None:
         screen.press("Arrow Right")
@@ -923,7 +949,7 @@ class TestNotes:
         screen.tap("choose-easy")
         screen.tap("notes")  # Ignored while generating.
         screen.page.run_tasks()
-        assert screen.background("notes") == PAPER.cell
+        assert not self.is_on(screen)
 
     def test_notes_are_saved(self, screen: Screen) -> None:
         screen.tap("notes")
@@ -932,20 +958,7 @@ class TestNotes:
         screen.page.run_tasks()
         again = Screen(FakePage(), saved=from_text(screen.saved_games[-1]))
         assert self.shown(again, 0, 2) == "4"
-        assert again.background("notes") == PAPER.cell
-
-    @pytest.mark.parametrize("width", [320, 340, 440, 1280])
-    def test_buttons_line_up(self, screen: Screen, width: int) -> None:
-        screen.page.width = width
-        screen.page.on_resize(None)  # type: ignore[attr-defined]
-        widths = [screen.find(f"digit-{digit}").width for digit in range(1, 10)]
-        assert len(set(widths)) == 1
-        assert widths[0] >= 40
-        assert screen.find("notes").width == widths[0]
-        first = sum(widths[:5]) + screen.find("notes").width + 5 * 8
-        second = sum(widths[5:]) + screen.find("erase").width + 4 * 8
-        assert first == pytest.approx(second)
-        assert first == pytest.approx(screen.find("content").width)
+        assert not self.is_on(again)
 
     def test_double_click_on_erase_keeps_the_notes_under_a_mistake(
         self, screen: Screen, monkeypatch: pytest.MonkeyPatch

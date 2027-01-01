@@ -1,0 +1,95 @@
+name: APK
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/apk.yml
+      - pyproject.toml
+      - uv.lock
+      - src/main.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          version="v$(uv version --short)"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match $version in pyproject.toml"
+            exit 1
+          fi
+
+      - name: Run tests
+        if: github.ref_type == 'tag'
+        run: uv run pytest
+
+      # Without a key Flet signs with a throwaway one, so a release must not go on.
+      - name: Load the signing key
+        if: github.ref_type == 'tag'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Signing secrets are missing, see README.md"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "FLET_ANDROID_SIGNING_KEY_STORE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      # The bundled Python is the one the tests run on. Android only installs an update
+      # with a build number that is not lower, and the run number always grows.
+      - name: Build the APK
+        env:
+          FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+        run: >
+          uv run flet build apk --yes --verbose --no-rich-output
+          --python-version "$(cat .python-version)"
+          --build-number "$GITHUB_RUN_NUMBER"
+
+      - name: Name the APK
+        run: |
+          ls -l build/apk
+          mkdir dist
+          cp build/apk/*.apk "dist/sudoku-$(uv version --short).apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sudoku-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: sudoku-apk
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" ./*.apk
+          --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

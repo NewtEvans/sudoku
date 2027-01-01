@@ -27,15 +27,33 @@ uv run ruff format .         # format code
 
 ## Try it on a phone
 
-Install the [Flet app](https://play.google.com/store/apps/details?id=com.appveyor.flet)
-on an Android phone and connect the phone to the same Wi-Fi as the computer. Then run:
+The live preview shows each saved change on the phone at once, without installing an APK.
 
-```bash
-uv run flet run --android -r
-```
+Once: install the [Flet app](https://play.google.com/store/apps/details?id=com.appveyor.flet)
+on an Android phone.
 
-Scan the QR code with the phone. The game restarts on the phone after each saved change.
-Python runs on the computer, so check speed, saving and the start of the app with the APK.
+Each time:
+
+1. Connect the phone to the same network as the computer.
+2. Start the preview on the computer:
+
+   ```bash
+   uv run flet run --android -r
+   ```
+
+3. In the Flet app tap **+** and enter the whole address printed after `App is running on:`,
+   for example `http://192.168.1.10:8551/src/main.py`. It can change with the network.
+   Scanning the QR code should open the same address.
+4. Stop the preview with `Ctrl+C`.
+
+If the page stays blank:
+
+- Open the same address in Chrome on the phone. If the game works there, the Flet app is the
+  problem: it can be older than Flet in this project and fail to draw something newer.
+- Check that the address is complete, including `http://` and `/src/main.py`.
+
+In the preview Python runs on the computer, so check speed, saving and the start of the app
+with the APK.
 
 ## Android APK
 

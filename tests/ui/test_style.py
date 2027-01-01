@@ -142,3 +142,25 @@ def test_only_night_is_dark() -> None:
         brightness = luminance(theme.palette.page)
         assert brightness < 0.1 if theme.dark else brightness > 0.5
     assert [theme.name for theme in THEMES.values() if theme.dark] == ["Night"]
+
+
+def test_digit_that_refuses_a_note_is_red(game: Game) -> None:
+    game.pick(7)
+    game.note(0, 2)
+    # Not underlined, because it is no mistake.
+    assert look(game, 0, 4) == CellLook(
+        "7", PAPER.wrong, PAPER.wrong_ink, bold=True, underline=False
+    )
+    assert look(game, 0, 2).background == PAPER.selected
+    game.pick(4)
+    assert look(game, 0, 4).color == PAPER.ink
+
+
+def test_notes_show_only_in_an_empty_cell(game: Game) -> None:
+    game.pick(1)
+    game.note(0, 2)
+    assert look(game, 0, 2).notes == {1}
+    assert look(game, 0, 2).text == ""
+    game.tap(0, 2)
+    assert look(game, 0, 2).notes == set()
+    assert look(game, 0, 2).text == "1"

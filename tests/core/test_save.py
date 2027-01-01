@@ -30,6 +30,11 @@ def played() -> Game:
     game.pick(9)
     game.tap(0, 3)
     game.add_time(75.8)
+    for digit in (2, 6):
+        game.pick(digit)
+        game.note(0, 5)
+    game.pick(9)
+    game.note(0, 3)  # Only selects the mistake.
     return game
 
 
@@ -47,6 +52,7 @@ def test_game_goes_on(difficulty: Difficulty) -> None:
     assert game.picked == 9
     assert game.mistakes == 2
     assert game.seconds == 75
+    assert game.noted == {(0, 5): {2, 6}}
     assert game.is_wrong(0, 3)
     assert game.is_given(0, 0)
     assert not game.is_given(*CELL)
@@ -122,6 +128,18 @@ def test_text_that_is_not_a_save(text: str) -> None:
         {"picked": "4"},
         {"picked": True},
         {"picked": 4.0},
+        {"notes": None},
+        {"notes": [5]},
+        {"notes": [[0, 5]]},
+        {"notes": [[0, 5, 2]]},
+        {"notes": [[0, 5, "2"]]},
+        {"notes": [[0, 5, [0]]]},
+        {"notes": [[0, 5, [10]]]},
+        {"notes": [[0, 5, [True]]]},
+        {"notes": [[0, 5, []]]},
+        {"notes": [[0, 9, [2]]]},
+        {"notes": [[0, 0, [2]]]},  # In a given.
+        {"notes": [[0, 2, [2]]]},  # Under a correct digit.
         {"seconds": -1},
         {"seconds": "5"},
         {"seconds": None},
@@ -133,6 +151,23 @@ def test_text_that_is_not_a_save(text: str) -> None:
 def test_damaged_save(changes: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         from_text(changed(**changes))
+
+
+def test_notes_under_a_mistake_are_saved() -> None:
+    game = Game(Board.from_string(PUZZLE))
+    game.pick(WRONG)
+    game.note(*CELL)
+    game.tap(*CELL)
+    loaded, _ = from_text(to_text(game, Difficulty.EASY))
+    loaded.select(*CELL)
+    loaded.erase()
+    assert loaded.notes(*CELL) == {WRONG}
+
+
+def test_save_from_before_notes_has_none() -> None:
+    data = json.loads(changed())
+    del data["notes"]
+    assert from_text(json.dumps(data))[0].noted == {}
 
 
 def test_save_from_before_the_timer_starts_at_zero() -> None:

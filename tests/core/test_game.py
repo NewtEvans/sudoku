@@ -386,3 +386,116 @@ class TestTime:
     def test_never_goes_back(self, game: Game) -> None:
         with pytest.raises(ValueError):
             game.add_time(-1)
+
+
+class TestNotes:
+    def test_note_is_added_and_removed(self, game: Game) -> None:
+        for digit in (4, 1):
+            game.pick(digit)
+            game.note(*CELL)
+        assert game.notes(*CELL) == {1, 4}
+        assert game.selected == CELL
+        assert (game.get(*CELL), game.mistakes) == (0, 0)
+        game.note(*CELL)
+        assert game.notes(*CELL) == {4}
+
+    def test_nothing_to_note_without_a_digit(self, game: Game) -> None:
+        game.note(*CELL)
+        assert game.notes(*CELL) == set()
+        assert game.selected == CELL
+
+    def test_noting_a_correct_digit_picks_it(self, game: Game) -> None:
+        game.pick(4)
+        game.note(0, 0)
+        assert game.picked == 5
+        assert game.notes(0, 0) == set()
+
+    def test_noting_a_mistake_only_selects_it(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.pick(2)
+        game.note(*CELL)
+        game.note(*CELL)
+        assert game.selected == CELL
+        assert game.get(*CELL) == WRONG
+        assert game.noted == {}
+
+    def test_correct_digit_clears_the_same_note_around_it(self, game: Game) -> None:
+        same = [(0, 8), (8, 2), (2, 0)]  # Row, column and box.
+        for digit in (RIGHT, 2):
+            game.pick(digit)
+            for cell in [*same, (1, 7), CELL]:
+                game.note(*cell)
+        game.pick(RIGHT)
+        game.tap(*CELL)
+        assert game.noted == {(0, 8): {2}, (8, 2): {2}, (2, 0): {2}, (1, 7): {2, 4}}
+
+    def test_mistake_only_hides_the_notes(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.note(*CELL)
+        game.note(0, 6)
+        game.tap(*CELL)
+        assert game.notes(*CELL) == set()
+        assert game.notes(0, 6) == {WRONG}
+        game.erase()
+        assert game.notes(*CELL) == {WRONG}
+
+    def test_erase_clears_the_notes_of_an_empty_cell(self, game: Game) -> None:
+        game.pick(4)
+        game.note(*CELL)
+        game.note(0, 8)
+        game.select(*CELL)
+        game.erase()
+        assert game.noted == {(0, 8): {4}}
+
+    def test_digit_used_in_the_row_column_or_box_is_refused(self, game: Game) -> None:
+        for digit, cell, clashes in [
+            (7, CELL, {(0, 4)}),  # Row.
+            (8, (7, 2), {(2, 2)}),  # Column.
+            (6, CELL, {(1, 0)}),  # Box.
+            (5, (0, 5), {(0, 0), (1, 5)}),  # More than one.
+        ]:
+            game.pick(digit)
+            game.note(*cell)
+            assert game.clashes == clashes
+            assert game.selected == cell
+        assert (game.noted, game.mistakes) == ({}, 0)
+
+    def test_clashes_last_until_the_next_action(self, game: Game) -> None:
+        for action in (
+            lambda: game.pick(4),
+            lambda: game.select(8, 0),
+            lambda: game.erase(),
+            lambda: game.tap(*CELL),
+        ):
+            game.pick(7)
+            game.note(*CELL)
+            assert game.clashes == {(0, 4)}
+            action()
+            assert game.clashes == set()
+
+    def test_mistake_does_not_refuse_a_note(self, game: Game) -> None:
+        # The digit may well belong there, and the mistake is red already.
+        game.pick(2)
+        game.tap(*CELL)
+        assert game.is_wrong(*CELL)
+        game.note(0, 8)
+        assert game.notes(0, 8) == {2}
+        assert game.clashes == set()
+
+    def test_finished_digit_can_not_be_noted(self) -> None:
+        # The 4 is finished, (0, 0) still needs a 5.
+        game = Game(Board.from_string("0" + SOLUTION[1:]))
+        game.pick(4)
+        game.note(0, 0)
+        assert game.noted == {}
+
+    def test_finishing_a_digit_clears_all_its_notes(self) -> None:
+        # (0, 0) needs a 5 and (8, 8) a 9. They share no row, column or box.
+        game = Game(Board.from_string("0" + SOLUTION[1:-1] + "0"))
+        for digit in (9, 5):
+            game.pick(digit)
+            game.note(0, 0)
+        game.pick(9)
+        game.tap(8, 8)
+        assert game.noted == {(0, 0): {5}}

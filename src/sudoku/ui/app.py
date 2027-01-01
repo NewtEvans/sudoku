@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import replace
 from time import monotonic
 
 import flet as ft
@@ -21,8 +20,8 @@ _HEADER = 52
 _MIN_BUTTON, _MAX_BUTTON = 56, 80  # The number pad.
 _CHOICE = 52  # Buttons in the dialog.
 _PAD_ROWS = 2
-_PAD_COLUMNS = 6
 _PAD_GAP = 8
+_SWITCH = 36  # The row with the switch for notes.
 
 _THIN, _THICK = 1, 3  # Grid lines.
 _LINES = 2 * BOX * _THIN + (BOX + 1) * _THICK
@@ -147,6 +146,8 @@ class SudokuApp:
             height=_HEADER,
         )
 
+        self._digits = {(r, c): ft.Text() for r in range(SIZE) for c in range(SIZE)}
+        self._note_grids: dict[Cell, ft.Semantics] = {}  # Built when a cell first needs one.
         self._cells = {(r, c): self._build_cell(r, c) for r in range(SIZE) for c in range(SIZE)}
         self._boxes = [
             self._build_box(r, c) for r in range(0, SIZE, BOX) for c in range(0, SIZE, BOX)
@@ -165,28 +166,43 @@ class SudokuApp:
 
         self._left = {digit: ft.Text(key=f"left-{digit}", size=12) for digit in _DIGITS}
         self._digit_buttons = {digit: self._build_digit(digit) for digit in _DIGITS}
-        self._erase_button = _button("erase", ft.Text("Erase", size=15), self._erase)
-        self._notes_button = _button(
-            "notes",
-            ft.Column(
-                [ft.Icon(ft.Icons.EDIT_OUTLINED, size=22), ft.Text("Notes", size=12)],
-                spacing=2,
-                tight=True,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        self._erase_button = _button("erase", ft.Text("Erase", size=15), self._erase, expand=True)
+        # Not a Flet switch, for the same reason as in _button().
+        self._switch = ft.Container(
+            ft.Container(
+                ft.Icon(ft.Icons.EDIT, size=15),
+                width=24,
+                height=24,
+                border_radius=12,
+                alignment=ft.Alignment.CENTER,
             ),
-            self._toggle_notes,
+            key="notes-switch",
+            width=52,
+            height=30,
+            padding=2,
+            border_radius=15,
+            animate=150,
         )
+        self._notes_button = _button("notes", self._switch, self._toggle_notes)
+        self._notes_button.width, self._notes_button.height = 60, _SWITCH
+        self._notes_button.alignment = ft.Alignment.CENTER_RIGHT
+        self._notes_button.tooltip = "Notes"
         digits = list(self._digit_buttons.values())
         pad = ft.Column(
             [
-                ft.Row([*digits[:5], self._notes_button], spacing=_PAD_GAP),
+                ft.Row(digits[:5], spacing=_PAD_GAP),
                 ft.Row([*digits[5:], self._erase_button], spacing=_PAD_GAP),
             ],
             spacing=_PAD_GAP,
         )
 
         self._content = ft.Column(
-            [self._header, self._grid, pad],
+            [
+                self._header,
+                self._grid,
+                ft.Row([self._notes_button], alignment=ft.MainAxisAlignment.END),
+                pad,
+            ],
             key="content",
             spacing=_GAP,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -211,7 +227,7 @@ class SudokuApp:
     def _build_cell(self, row: int, col: int) -> ft.Container:
         return ft.Container(
             key=f"cell-{row}-{col}",
-            content=ft.Text(),
+            content=self._digits[row, col],
             alignment=ft.Alignment.CENTER,
             on_click=lambda _: self._tap(row, col),
         )
@@ -223,7 +239,7 @@ class SudokuApp:
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         )
-        return _button(f"digit-{digit}", content, lambda: self._pick(digit))
+        return _button(f"digit-{digit}", content, lambda: self._pick(digit), expand=True)
 
     def _build_box(self, top: int, left: int) -> ft.Container:
         return ft.Container(
@@ -249,12 +265,12 @@ class SudokuApp:
             container = self._cells[cell]
             container.width = container.height = cell_size
             container.bgcolor = look.background
-            container.content.value = look.text
-            container.content.spans = self._note_spans(look, cell_size) if look.notes else []
-            container.content.semantics_label = (
-                f"Notes: {' '.join(map(str, sorted(look.notes)))}" if look.notes else None
-            )
-            container.content.style = ft.TextStyle(
+            if look.notes:
+                container.content = self._draw_notes(cell, look, cell_size)
+                continue
+            text = container.content = self._digits[cell]
+            text.value = look.text
+            text.style = ft.TextStyle(
                 size=round(cell_size * 0.58),
                 height=1,
                 color=look.color,
@@ -281,14 +297,11 @@ class SudokuApp:
         )
         for button in (self._new_game, self._gear, self._erase_button):
             _paint(button, palette, disabled=self._busy)
-        _paint(self._notes_button, palette, disabled=self._busy, picked=self._noting)
-        self._erase_button.height = self._notes_button.height = button_height
-        button_width = (content_width - (_PAD_COLUMNS - 1) * _PAD_GAP) / _PAD_COLUMNS
-        self._notes_button.width = button_width
-        self._erase_button.width = 2 * button_width + _PAD_GAP
+        self._erase_button.height = button_height
+        self._paint_switch(palette)
         for digit, button in self._digit_buttons.items():
             _paint(button, palette, disabled=self._busy, picked=digit == self.game.picked)
-            button.width, button.height = button_width, button_height
+            button.height = button_height
             left = self.game.remaining(digit)
             self._left[digit].value = str(left)
             # A finished digit disappears but keeps its place in the row.
@@ -296,24 +309,39 @@ class SudokuApp:
                 button.opacity, button.disabled = 0, True
         self.page.update()
 
-    def _note_spans(self, look: CellLook, cell_size: int) -> list[ft.TextSpan]:
-        """Draw the notes as three rows of three. Missing ones are there, but transparent."""
+    def _draw_notes(self, cell: Cell, look: CellLook, cell_size: int) -> ft.Control:
+        """Bring the notes of a cell up to date. Each digit has its own place in a 3x3 grid."""
+        if cell not in self._note_grids:
+            places = [ft.Container(ft.Text(), alignment=ft.Alignment.CENTER) for _ in _DIGITS]
+            rows = [ft.Row(places[i : i + BOX], spacing=0) for i in range(0, SIZE, BOX)]
+            self._note_grids[cell] = ft.Semantics(
+                content=ft.Column(rows, spacing=0), exclude_semantics=True
+            )
+        grid = self._note_grids[cell]
+        grid.label = f"Notes: {' '.join(map(str, sorted(look.notes)))}"
         palette = self._palette()
-        hidden = ft.TextStyle(size=cell_size * 0.27, height=1.1, color=ft.Colors.TRANSPARENT)
-        spans = []
-        for digit in _DIGITS:
-            style = hidden
-            if digit in look.notes:
-                picked = digit == self.game.picked
-                style = replace(
-                    hidden,
-                    color=palette.pen if picked else palette.ink,
-                    bgcolor=palette.same if picked else None,
-                )
-            spans.append(ft.TextSpan(str(digit), style))
-            if digit < SIZE:
-                spans.append(ft.TextSpan("\n" if digit % BOX == 0 else "  ", hidden))
-        return spans
+        places = [place for row in grid.content.controls for place in row.controls]
+        for digit, place in zip(_DIGITS, places, strict=True):
+            noted = digit in look.notes
+            picked = noted and digit == self.game.picked
+            place.width = place.height = cell_size / BOX
+            place.bgcolor = palette.same if picked else None
+            place.border_radius = 3
+            place.content.value = str(digit) if noted else ""
+            place.content.style = ft.TextStyle(
+                size=cell_size * 0.27, height=1, color=palette.pen if picked else palette.ink
+            )
+        return grid
+
+    def _paint_switch(self, palette: Palette) -> None:
+        self._notes_button.disabled = self._busy
+        self._notes_button.opacity = 0.4 if self._busy else 1
+        on = self._noting
+        self._switch.alignment = ft.Alignment.CENTER_RIGHT if on else ft.Alignment.CENTER_LEFT
+        self._switch.bgcolor = palette.selected if on else palette.cell
+        self._switch.border = ft.Border.all(1, palette.strong_line)
+        knob = self._switch.content
+        knob.bgcolor, knob.content.color = palette.ink, palette.page
 
     def _palette(self) -> Palette:
         return THEMES[self._theme].palette
@@ -324,7 +352,7 @@ class SudokuApp:
         width = int((self.page.width or 0) - bars.left - bars.right) - 2 * _MARGIN
         height = int((self.page.height or 0) - bars.top - bars.bottom) - 2 * _MARGIN
         # What is left for the cells and the number pad.
-        free = height - _HEADER - 2 * _GAP - (_PAD_ROWS - 1) * _PAD_GAP - _LINES
+        free = height - _HEADER - _SWITCH - 3 * _GAP - (_PAD_ROWS - 1) * _PAD_GAP - _LINES
         cell = min(width - _LINES, free - _PAD_ROWS * _MIN_BUTTON) // SIZE
         cell = max(_MIN_CELL, min(_MAX_CELL, cell))
         button = max(_MIN_BUTTON, min(_MAX_BUTTON, (free - SIZE * cell) // _PAD_ROWS))
@@ -669,7 +697,9 @@ def _mistakes(game: Game) -> str:
     return f"Mistakes: {game.mistakes}"
 
 
-def _button(key: str, content: ft.Control, on_click: Callable[[], None]) -> ft.Container:
+def _button(
+    key: str, content: ft.Control, on_click: Callable[[], None], expand: bool = False
+) -> ft.Container:
     """Build a button for the game screen.
 
     Not a Flet button, because those take keyboard focus: Enter would press the
@@ -678,6 +708,7 @@ def _button(key: str, content: ft.Control, on_click: Callable[[], None]) -> ft.C
     return ft.Container(
         content,
         key=key,
+        expand=expand,
         alignment=ft.Alignment.CENTER,
         border_radius=8,
         on_click=lambda _: on_click(),

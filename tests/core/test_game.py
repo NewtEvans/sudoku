@@ -6,7 +6,7 @@ import pytest
 from puzzles import PUZZLE, SOLUTION
 
 from sudoku.core.board import Board
-from sudoku.core.game import Game
+from sudoku.core.game import MISTAKE_LIMIT, Game
 from sudoku.core.generator import Difficulty, generate
 
 # In PUZZLE, (0, 2) is empty and needs a 4. A 1 there breaks no rule yet, but it is wrong.
@@ -612,3 +612,102 @@ class TestCellFirst:
         game.enter(RIGHT)
         game.tap(1, 7)  # The entered digit is the picked one.
         assert (game.get(*CELL), game.get(1, 7), game.mistakes) == (RIGHT, 4, 1)
+
+
+class TestLimit:
+    """Three mistakes in PUZZLE: a 1, a 2 and a 9 in (0, 2)."""
+
+    @pytest.fixture
+    def limited(self) -> Game:
+        return Game(Board.from_string(PUZZLE), MISTAKE_LIMIT)
+
+    def lose(self, game: Game) -> None:
+        game.choose(*CELL)
+        for digit in (1, 2, 9):
+            game.enter(digit)
+
+    def test_third_mistake_loses(self, limited: Game) -> None:
+        limited.choose(*CELL)
+        limited.enter(1)
+        limited.enter(2)
+        assert not limited.is_lost
+        assert not limited.is_over
+        limited.enter(9)
+        assert limited.is_lost
+        assert limited.is_over
+        assert not limited.is_won
+
+    def test_third_mistake_loses_digit_first(self, limited: Game) -> None:
+        for digit in (1, 2, 9):
+            assert not limited.is_lost
+            limited.pick(digit, keep_cell=True)
+            limited.tap(*CELL)
+        assert limited.is_lost
+
+    def test_without_a_limit_mistakes_never_lose(self, game: Game) -> None:
+        self.lose(game)
+        assert (game.limit, game.mistakes) == (None, 3)
+        assert not game.is_over
+
+    def test_same_mistake_counts_once_and_erasing_does_not_take_it_back(
+        self, limited: Game
+    ) -> None:
+        limited.choose(*CELL)
+        for digit in (1, 1, 2, 1, 2):
+            limited.enter(digit)
+            limited.erase()
+        assert limited.mistakes == 2
+        assert not limited.is_lost
+        limited.enter(9)
+        assert limited.is_lost
+
+    def test_lost_game_can_not_be_changed(self, limited: Game) -> None:
+        limited.choose(0, 3)
+        limited.enter_note(2)
+        self.lose(limited)
+        values, noted = limited.values, limited.noted
+        limited.erase()  # The mistake stays.
+        limited.enter(RIGHT)
+        limited.pick(RIGHT, keep_cell=True)
+        limited.tap(*CELL)
+        limited.tap(1, 7)
+        limited.pick(6)
+        limited.note(0, 3)
+        limited.choose(0, 3)
+        limited.enter(6)
+        limited.enter_note(6)
+        limited.erase()  # The notes stay.
+        assert (limited.values, limited.noted, limited.mistakes) == (values, noted, 3)
+
+    def test_lost_game_can_be_looked_at(self, limited: Game) -> None:
+        self.lose(limited)
+        limited.select(0, 0)
+        limited.pick(7)
+        assert (limited.position, limited.picked) == ((0, 0), 7)
+
+    def test_time_stops(self, limited: Game) -> None:
+        limited.add_time(5)
+        self.lose(limited)
+        limited.add_time(5)
+        assert limited.seconds == 5
+
+    def test_winning_with_two_mistakes(self, limited: Game) -> None:
+        limited.choose(*CELL)
+        limited.enter(1)
+        limited.enter(2)
+        for index, digit in enumerate(SOLUTION):
+            limited.choose(*divmod(index, 9))
+            limited.enter(int(digit))
+        assert limited.mistakes == 2
+        assert limited.is_won
+        assert limited.is_over
+        assert not limited.is_lost
+
+    def test_new_takes_the_limit(self) -> None:
+        assert Game.new(Difficulty.EASY, Random(1), limit=3).limit == 3
+        assert Game.new(Difficulty.EASY, Random(1)).limit is None
+
+    @pytest.mark.parametrize("limit", [0, -1])
+    def test_rejects_an_impossible_limit(self, limit: int) -> None:
+        with pytest.raises(ValueError, match="limit"):
+            Game(Board.from_string(PUZZLE), limit)

@@ -16,7 +16,7 @@ from sudoku.core.generator import Difficulty
 from sudoku.core.save import from_text
 from sudoku.ui import app as app_module
 from sudoku.ui.app import SudokuApp, format_time
-from sudoku.ui.settings import DEFAULT_CONTROLS, DEFAULT_THEME
+from sudoku.ui.settings import DEFAULT_CONTROLS, DEFAULT_LIMIT, DEFAULT_THEME
 from sudoku.ui.style import PAPER, THEMES
 
 ALMOST_SOLVED = SOLUTION[:2] + "0" + SOLUTION[3:]  # (0, 2) needs a 4.
@@ -76,13 +76,15 @@ class Screen:
         theme: str = DEFAULT_THEME,
         saved: tuple[Game, Difficulty] | None = None,
         controls: str = DEFAULT_CONTROLS,
+        limit: str = DEFAULT_LIMIT,
     ) -> None:
         self.page = page
         self.saved_themes: list[str] = []
         self.saved_controls: list[str] = []
+        self.saved_limits: list[str] = []
         self.saved_games: list[str] = []
         store = SimpleNamespace(set=self._save)
-        self.app = SudokuApp(page, store, theme, controls, saved)  # type: ignore[arg-type]
+        self.app = SudokuApp(page, store, theme, controls, limit, saved)  # type: ignore[arg-type]
 
     @classmethod
     def resumed(cls, saved: tuple[Game, Difficulty]) -> "Screen":
@@ -95,6 +97,7 @@ class Screen:
         {
             "sudoku.theme": self.saved_themes,
             "sudoku.controls": self.saved_controls,
+            "sudoku.limit": self.saved_limits,
             "sudoku.game": self.saved_games,
         }[key].append(value)
         return True
@@ -122,6 +125,13 @@ class Screen:
         self.find("controls").on_select(None)
         self.tap("close")
 
+    def switch_limit(self, on: bool) -> None:
+        """Turn the limit of mistakes on or off in the settings."""
+        self.tap("settings")
+        self.find("limit").value = on
+        self.find("limit").on_change(None)
+        self.tap("close")
+
     def press(self, key: str, ctrl: bool = False) -> None:
         event = SimpleNamespace(key=key, ctrl=ctrl, alt=False, meta=False, shift=False)
         self.page.on_keyboard_event(event)  # type: ignore[attr-defined]
@@ -139,9 +149,9 @@ def new_games(monkeypatch: pytest.MonkeyPatch) -> list[Difficulty]:
     """Replace the random generator with a known puzzle; record the requests."""
     requested: list[Difficulty] = []
 
-    def new(difficulty: Difficulty) -> Game:
+    def new(difficulty: Difficulty, limit: int | None = None) -> Game:
         requested.append(difficulty)
-        return Game(Board.from_string(PUZZLE))
+        return Game(Board.from_string(PUZZLE), limit)
 
     monkeypatch.setattr(app_module.Game, "new", new)
     return requested
@@ -157,7 +167,7 @@ def screen(new_games: list[Difficulty]) -> Screen:
 @pytest.fixture
 def almost_solved(monkeypatch: pytest.MonkeyPatch) -> Screen:
     game = Game(Board.from_string(ALMOST_SOLVED))
-    monkeypatch.setattr(app_module.Game, "new", lambda difficulty: game)
+    monkeypatch.setattr(app_module.Game, "new", lambda difficulty, limit=None: game)
     screen = Screen(FakePage())
     screen.page.run_tasks()
     return screen
@@ -260,7 +270,7 @@ class TestDoubleTap:
     @pytest.fixture
     def screen(self, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Screen:
         game = Game(Board.from_string("030" + SOLUTION[3:]))
-        monkeypatch.setattr(app_module.Game, "new", lambda difficulty: game)
+        monkeypatch.setattr(app_module.Game, "new", lambda difficulty, limit=None: game)
         screen = Screen(FakePage())
         screen.page.run_tasks()
         screen.tap("digit-4")
@@ -439,7 +449,7 @@ class TestNewGame:
         # Two threads drawing the same controls could leave the grid half updated.
         generated_in: list[int] = []
 
-        def new(difficulty: Difficulty) -> Game:
+        def new(difficulty: Difficulty, limit: int | None = None) -> Game:
             generated_in.append(threading.get_ident())
             return Game(Board.from_string(PUZZLE))
 
@@ -1255,3 +1265,195 @@ class TestCellFirst:
         screen.tap("cell-0-2")
         screen.tap("digit-4")
         assert screen.text(0, 2) == "4"
+
+
+class TestLimit:
+    @pytest.fixture
+    def clock(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(app_module, "monotonic", lambda: clock.now)
+        return clock
+
+    @pytest.fixture(params=["digit", "cell"])
+    def limited(
+        self, request: pytest.FixtureRequest, clock: SimpleNamespace, new_games: list[Difficulty]
+    ) -> Screen:
+        """A game with the limit, in each way to play."""
+        screen = Screen(FakePage(), controls=request.param, limit="on")
+        screen.page.run_tasks()
+        return screen
+
+    def play(self, screen: Screen, *digits: int) -> None:
+        """Put digits in (0, 2), where only a 4 is right."""
+        screen.tap("cell-0-2")
+        for digit in digits:
+            screen.press(str(digit))
+            screen.press("Enter")  # Does nothing when playing cell first.
+
+    def test_switch_is_off_at_first_and_every_change_is_saved(self, screen: Screen) -> None:
+        screen.tap("settings")
+        assert screen.find("limit").value is False
+        screen.tap("close")
+        screen.switch_limit(True)
+        screen.page.run_tasks()
+        assert screen.saved_limits == ["on"]
+        screen.switch_limit(False)
+        screen.page.run_tasks()
+        assert screen.saved_limits == ["on", "off"]
+        assert screen.saved_themes == screen.saved_controls == screen.saved_games == []
+
+    def test_mistakes_are_shown_out_of_the_limit(self, limited: Screen) -> None:
+        assert limited.find("status").value == "Easy \u00b7 Mistakes: 0/3"
+        self.play(limited, 1)
+        assert limited.find("status").value == "Easy \u00b7 Mistakes: 1/3"
+
+    def test_third_mistake_ends_the_game(
+        self, limited: Screen, clock: SimpleNamespace, new_games: list[Difficulty]
+    ) -> None:
+        self.play(limited, 1, 2)
+        assert limited.page.dialogs == []
+        clock.now += 5
+        self.play(limited, 9)
+        assert limited.page.dialogs[0].title.value == "Game over"
+        assert limited.find("result").value == "Mistakes: 3/3"
+        assert limited.find("result-time").value == "Time: 0:05"
+        limited.tap("choose-hard")
+        limited.page.run_tasks()
+        assert new_games == [Difficulty.EASY, Difficulty.HARD]
+        assert limited.page.dialogs == []
+        assert limited.find("status").value == "Hard \u00b7 Mistakes: 0/3"
+        self.play(limited, 1, 2, 9)  # The next one can be lost as well.
+        assert limited.page.dialogs[0].title.value == "Game over"
+
+    def test_lost_game_can_only_be_looked_at(self, limited: Screen, clock: SimpleNamespace) -> None:
+        self.play(limited, 1, 2, 9)
+        assert limited.find("cancel").content == "Close"
+        limited.tap("cancel")
+        values, seconds = limited.app.game.values, limited.app.game.seconds
+        clock.now += 30
+        limited.tap("erase")
+        limited.press("Backspace")
+        self.play(limited, 4)
+        limited.tap("notes")
+        limited.tap("cell-0-3")
+        assert limited.background("cell-0-3") == PAPER.selected
+        limited.tap("digit-2")
+        limited.press("Enter")
+        limited.app.tick()
+        game = limited.app.game
+        assert (game.values, game.noted, game.seconds) == (values, {}, seconds)
+        assert limited.page.dialogs == []
+
+    def test_lost_game_is_not_brought_back(
+        self, limited: Screen, new_games: list[Difficulty]
+    ) -> None:
+        self.play(limited, 1, 2, 9)
+        limited.page.run_tasks()
+        again = Screen(FakePage(), saved=from_text(limited.saved_games[-1]))
+        again.page.run_tasks()
+        assert new_games == [Difficulty.EASY, Difficulty.EASY]
+        assert again.page.dialogs == []
+        assert again.text(0, 2) == ""
+
+    def test_end_is_shown_after_a_dialog_that_is_still_closing(self, limited: Screen) -> None:
+        self.play(limited, 1, 2)
+        limited.tap("new-game")
+        closing = limited.page.dialogs.pop()  # Flet has not reported it as closed yet.
+        limited.tap("digit-9")
+        limited.tap("cell-0-2")
+        limited.tap("cell-0-2")  # Digit first: the first tap only selected the mistake.
+        assert limited.app.game.is_lost
+        assert limited.page.dialogs == []
+        closing.on_dismiss(None)
+        assert limited.page.dialogs[0].title.value == "Game over"
+
+    def test_turning_it_on_does_not_end_the_current_game(self, screen: Screen) -> None:
+        self.play(screen, 1, 2, 9)
+        screen.switch_limit(True)
+        assert screen.find("status").value == "Easy \u00b7 Mistakes: 3"
+        self.play(screen, 4)
+        assert screen.text(0, 2) == "4"
+        screen.tap("new-game")
+        screen.tap("choose-easy")
+        screen.page.run_tasks()
+        assert screen.find("status").value == "Easy \u00b7 Mistakes: 0/3"
+
+    def test_turning_it_off_does_not_rescue_the_current_game(self, limited: Screen) -> None:
+        self.play(limited, 1, 2)
+        limited.switch_limit(False)
+        assert limited.find("status").value == "Easy \u00b7 Mistakes: 2/3"
+        self.play(limited, 9)
+        assert limited.page.dialogs[0].title.value == "Game over"
+
+    def test_saved_game_keeps_its_own_limit(self, limited: Screen) -> None:
+        self.play(limited, 1)
+        limited.page.run_tasks()
+        again = Screen(FakePage(), saved=from_text(limited.saved_games[-1]), limit="off")
+        assert again.find("saved-game").value == "Easy \u00b7 Mistakes: 1/3"
+
+
+class TestRestart:
+    """The whole way through main(), with a store that outlives the app."""
+
+    @pytest.fixture
+    def stored(
+        self, monkeypatch: pytest.MonkeyPatch, new_games: list[Difficulty]
+    ) -> dict[str, Any]:
+        stored: dict[str, Any] = {}
+
+        async def get(key: str) -> Any:
+            return stored.get(key)
+
+        async def put(key: str, value: Any) -> bool:
+            stored[key] = value
+            return True
+
+        store = SimpleNamespace(get=get, set=put)
+        monkeypatch.setattr(app_module.ft, "SharedPreferences", lambda: store)
+        return stored
+
+    def start(self) -> Screen:
+        screen = Screen.__new__(Screen)
+        screen.page = FakePage()
+        asyncio.run(app_module.main(screen.page))  # type: ignore[arg-type]
+        screen.page.tasks.pop()  # The clock, which never ends.
+        screen.page.run_tasks()
+        return screen
+
+    def settings(self, screen: Screen) -> tuple[str, str, bool]:
+        screen.tap("settings")
+        found = tuple(screen.find(key).value for key in ("theme", "controls", "limit"))
+        screen.tap("close")
+        return found  # type: ignore[return-value]
+
+    def change_all(self) -> None:
+        screen = self.start()
+        assert self.settings(screen) == ("paper", "digit", False)
+        screen.tap("settings")
+        screen.choose("night")
+        screen.tap("close")
+        screen.switch_controls("cell")
+        screen.switch_limit(True)
+        screen.page.run_tasks()
+
+    def test_all_settings_are_kept(self, stored: dict[str, Any]) -> None:
+        self.change_all()
+        again = self.start()
+        assert self.settings(again) == ("night", "cell", True)
+        assert again.find("status").value.endswith("0/3")
+
+    @pytest.mark.parametrize(
+        ("damaged", "expected"),
+        [
+            ("sudoku.theme", ("paper", "cell", True)),
+            ("sudoku.controls", ("night", "digit", True)),
+            ("sudoku.limit", ("night", "cell", False)),
+        ],
+    )
+    def test_damaged_one_does_not_reset_the_others(
+        self, stored: dict[str, Any], damaged: str, expected: tuple[str, str, bool]
+    ) -> None:
+        self.change_all()
+        assert damaged in stored
+        stored[damaged] = 5
+        assert self.settings(self.start()) == expected

@@ -7,19 +7,24 @@ from time import monotonic
 import flet as ft
 
 from sudoku.core.board import CELLS, SIZE, Board
-from sudoku.core.game import Game
+from sudoku.core.game import MISTAKE_LIMIT, Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
 from sudoku.core.save import to_text
 from sudoku.ui.settings import (
     CELL_FIRST,
     CONTROLS,
+    LIMIT_OFF,
+    LIMIT_ON,
+    LIMITS,
     Store,
     load_controls,
     load_game,
+    load_limit,
     load_theme,
     save_controls,
     save_game,
+    save_limit,
     save_theme,
 )
 from sudoku.ui.style import THEMES, CellLook, Palette, cell_looks
@@ -56,10 +61,10 @@ async def main(page: ft.Page) -> None:
     page.window.min_width, page.window.min_height = 340, 600
     store = ft.SharedPreferences()
     # Loaded before anything is drawn, so that the default colors do not flash.
-    theme, controls, saved = await asyncio.gather(
-        load_theme(store), load_controls(store), load_game(store)
+    theme, controls, limit, saved = await asyncio.gather(
+        load_theme(store), load_controls(store), load_limit(store), load_game(store)
     )
-    app = SudokuApp(page, store, theme, controls, saved)
+    app = SudokuApp(page, store, theme, controls, limit, saved)
     page.run_task(app.run_clock)
 
 
@@ -74,15 +79,16 @@ class SudokuApp:
         store: Store,
         theme: str,
         controls: str,
+        limit: str,
         saved: tuple[Game, Difficulty] | None,
     ) -> None:
-        """Offer to go on with the saved game. Start one if there is none or it is finished."""
+        """Offer to go on with the saved game. Start one if there is none or it is over."""
         self.page = page
         self.game = Game(Board.from_string("0" * CELLS))  # Shown until the first puzzle.
         self._difficulty = Difficulty.EASY
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
-        self._win_shown = False
+        self._end_shown = False  # The dialog after a won or lost game.
         self._noting = False  # The player writes notes instead of digits.
         self._store = store
         self._unsaved: str | None = None  # The latest game that waits to be stored.
@@ -95,6 +101,7 @@ class SudokuApp:
         self._counted_at = monotonic()  # Up to when the time has been added to the game.
         self._theme = theme  # A key of THEMES.
         self._controls = controls  # A key of CONTROLS.
+        self._limit = limit  # A key of LIMITS, for the next new game.
         self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
         self._erased: tuple[Cell, float] | None = None  # Where and when a mistake was erased.
 
@@ -108,7 +115,7 @@ class SudokuApp:
         page.on_close = lambda _: self._stop_clock()
         if saved is not None:
             game, self._difficulty = saved
-            if not game.is_won:
+            if not game.is_over:
                 self.game = game
                 self._is_stored, self._saved_seconds = True, game.seconds
                 self._refresh()
@@ -411,7 +418,7 @@ class SudokuApp:
             and self._connected
             and not self._busy
             and self._dialog is None
-            and not self.game.is_won
+            and not self.game.is_over
         )
 
     def _count_time(self) -> None:
@@ -468,7 +475,8 @@ class SudokuApp:
             self._saving = False
 
     def _press_cell(self, row: int, col: int) -> None:
-        if self._controls == CELL_FIRST:
+        # A lost game can only be looked at.
+        if self._controls == CELL_FIRST or self.game.is_lost:
             if not self.game.is_won:
                 self._go_to(row, col)
         else:
@@ -482,9 +490,9 @@ class SudokuApp:
 
     def _enter(self, digit: int) -> None:
         """Play a digit in the current cell."""
-        if self._busy or self.game.is_won:
+        if self._busy or self.game.is_over:
             return
-        self._set_visible(True)  # Also counts the time: this may be the last digit.
+        self._set_visible(True)  # Also counts the time: this may end the game.
         if self.game.selected is None:
             return
         self._erased = None
@@ -493,17 +501,17 @@ class SudokuApp:
         else:
             self.game.enter(digit)
         self._changed()
-        if self.game.is_won:
-            self._show_win()
+        if self.game.is_over:
+            self._show_end()
 
     def _tap(self, row: int, col: int) -> None:
-        if self._busy or self.game.is_won:
+        if self._busy or self.game.is_over:
             return
         if self._is_repeated((row, col), self._finished):
             # It would pick the finished digit again.
             self._finished = (row, col), monotonic()  # More taps may follow.
             return
-        self._count_time()  # This may be the last digit.
+        self._count_time()  # This may end the game.
         self._erased = None
         if self._noting:
             self.game.note(row, col)
@@ -513,17 +521,17 @@ class SudokuApp:
         # The game leaves the cell only when it moves on to the next digit.
         # Timed after the redraw, because a quick second tap waits for it.
         self._finished = ((row, col), monotonic()) if self.game.selected is None else None
-        if self.game.is_won:
-            self._show_win()
+        if self.game.is_over:
+            self._show_end()
 
     def _is_repeated(self, cell: Cell, last: tuple[Cell, float] | None) -> bool:
         """Tell whether this follows the last action in the same cell too soon to be meant."""
         return last is not None and last[0] == cell and monotonic() - last[1] < _DOUBLE_TAP
 
-    def _show_win(self) -> None:
+    def _show_end(self) -> None:
         if self._dialog is None:
-            self._win_shown = True
-            self._ask("Solved!")
+            self._end_shown = True
+            self._ask("Solved!" if self.game.is_won else "Game over")
 
     def _pick(self, digit: int, keep_cell: bool = False) -> None:
         if not self._busy:
@@ -537,7 +545,7 @@ class SudokuApp:
             self._refresh()
 
     def _erase(self) -> None:
-        if self._busy:
+        if self._busy or self.game.is_over:
             return
         self._set_visible(True)
         cell = self.game.selected
@@ -613,6 +621,12 @@ class SudokuApp:
             menu_width=240,
             options=[ft.DropdownOption(key=key, text=name) for key, name in CONTROLS.items()],
         )
+        limit = ft.Switch(
+            key="limit",
+            label=f"Limit of {MISTAKE_LIMIT} mistakes",
+            value=self._limit == LIMIT_ON,
+        )
+        limit_hint = ft.Text("Applies from the next new game", size=13)
         close = ft.TextButton(
             "Close", key="close", height=44, on_click=lambda _: self._close_dialog()
         )
@@ -622,7 +636,7 @@ class SudokuApp:
                 ft.Container(dropdown, padding=ft.Padding.only(top=6))
                 for dropdown in (theme, controls)
             ]
-            + [close],
+            + [limit, limit_hint, close],
         )
 
         def paint() -> None:
@@ -632,6 +646,8 @@ class SudokuApp:
             dialog.title.color = palette.ink
             _paint_dropdown(theme, palette)
             _paint_dropdown(controls, palette)
+            _paint_limit(limit, palette)
+            limit_hint.color = palette.ink
             for option in theme.options:
                 option.leading_icon = _sample(THEMES[option.key].palette)
             close.style = ft.ButtonStyle(color=palette.ink)
@@ -646,8 +662,13 @@ class SudokuApp:
             self._controls = controls.value
             self.page.run_task(save_controls, self._store, self._controls)
 
+        def change_limit() -> None:
+            self._limit = LIMIT_ON if limit.value else LIMIT_OFF
+            self.page.run_task(save_limit, self._store, self._limit)
+
         theme.on_select = lambda _: change_theme()
         controls.on_select = lambda _: change_controls()
+        limit.on_change = lambda _: change_limit()
         paint()
         self.page.update()
 
@@ -662,7 +683,7 @@ class SudokuApp:
             return
         palette = self._palette()
         cancel = ft.TextButton(
-            "Close" if self.game.is_won else "Cancel",
+            "Close" if self.game.is_over else "Cancel",
             key="cancel",
             height=44,
             style=ft.ButtonStyle(color=palette.ink),
@@ -675,7 +696,7 @@ class SudokuApp:
         self._open_dialog(
             title,
             [
-                *(results if self.game.is_won else []),
+                *(results if self.game.is_over else []),
                 self._dialog_text("Choose the next puzzle:"),
                 *self._choices(),
                 cancel,
@@ -762,8 +783,8 @@ class SudokuApp:
         if self._dialog is dialog:
             self._set_visible(True)  # The player tapped outside.
             self._dialog = None
-            if self.game.is_won and not self._win_shown:
-                self._show_win()  # Won while the dialog was still closing.
+            if self.game.is_over and not self._end_shown:
+                self._show_end()  # Ended while the dialog was still closing.
 
     def _start(self, difficulty: Difficulty, save: bool = True) -> None:
         self._count_time()
@@ -775,9 +796,9 @@ class SudokuApp:
         try:
             # This takes a while on a phone, so it runs in a thread. Everything else
             # stays on the event loop: two threads must not redraw at the same time.
-            self.game = await asyncio.to_thread(Game.new, difficulty)
+            self.game = await asyncio.to_thread(Game.new, difficulty, limit=LIMITS[self._limit])
             self._difficulty = difficulty
-            self._win_shown = self._noting = False
+            self._end_shown = self._noting = False
             self._is_stored, self._saved_seconds = False, 0.0
             if save:
                 self._save()
@@ -798,7 +819,8 @@ def format_time(seconds: float) -> str:
 
 
 def _mistakes(game: Game) -> str:
-    return f"Mistakes: {game.mistakes}"
+    limit = "" if game.limit is None else f"/{game.limit}"
+    return f"Mistakes: {game.mistakes}{limit}"
 
 
 def _button(
@@ -842,6 +864,15 @@ def _paint_dropdown(dropdown: ft.Dropdown, palette: Palette) -> None:
     dropdown.bgcolor = palette.cell
     for option in dropdown.options:
         option.style = ft.ButtonStyle(color=palette.ink, text_style=ft.TextStyle(size=15))
+
+
+def _paint_limit(switch: ft.Switch, palette: Palette) -> None:
+    """Make the switch look like the one for notes."""
+    state = ft.ControlState
+    switch.label_text_style = ft.TextStyle(size=15, color=palette.ink)
+    switch.thumb_color = palette.ink
+    switch.track_color = {state.SELECTED: palette.selected, state.DEFAULT: palette.cell}
+    switch.track_outline_color = palette.strong_line
 
 
 def _sample(palette: Palette) -> ft.Control:

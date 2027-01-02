@@ -17,9 +17,11 @@ from sudoku.ui.settings import (
     DEFAULT_THEME,
     load_controls,
     load_game,
+    load_limit,
     load_theme,
     save_controls,
     save_game,
+    save_limit,
     save_theme,
 )
 from sudoku.ui.style import THEMES
@@ -73,11 +75,29 @@ def test_first_start_or_unknown_controls_give_digit_first(saved: Any) -> None:
     assert asyncio.run(load_controls(FakeStore(saved))) == "digit"
 
 
+@pytest.mark.parametrize("limit", ["off", "on"])
+def test_saved_limit_is_loaded_again(limit: str) -> None:
+    store = FakeStore()
+    asyncio.run(save_limit(store, limit))
+    assert asyncio.run(load_limit(store)) == limit
+
+
+@pytest.mark.parametrize("saved", [None, "", "gone", 3, True, ["on"]])
+def test_first_start_or_unknown_limit_gives_none(saved: Any) -> None:
+    assert asyncio.run(load_limit(FakeStore(saved))) == "off"
+
+
 @pytest.mark.parametrize(
     ("damaged", "expected"),
-    [("sudoku.theme", ("paper", "cell")), ("sudoku.controls", ("night", "digit"))],
+    [
+        ("sudoku.theme", ("paper", "cell", "on")),
+        ("sudoku.controls", ("night", "digit", "on")),
+        ("sudoku.limit", ("night", "cell", "off")),
+    ],
 )
-def test_damaged_setting_does_not_reset_the_other(damaged: str, expected: tuple[str, str]) -> None:
+def test_damaged_setting_does_not_reset_the_others(
+    damaged: str, expected: tuple[str, str, str]
+) -> None:
     saved: dict[str, Any] = {}
 
     async def get(key: str) -> Any:
@@ -87,13 +107,17 @@ def test_damaged_setting_does_not_reset_the_other(damaged: str, expected: tuple[
         saved[key] = value
         return True
 
-    async def run() -> tuple[str, str]:
+    async def load(store: Any) -> tuple[str, str, str]:
+        return await load_theme(store), await load_controls(store), await load_limit(store)
+
+    async def run() -> tuple[str, str, str]:
         store = SimpleNamespace(get=get, set=put)
         await save_theme(store, "night")
         await save_controls(store, "cell")
-        assert (await load_theme(store), await load_controls(store)) == ("night", "cell")
+        await save_limit(store, "on")
+        assert await load(store) == ("night", "cell", "on")
         del saved[damaged]  # Reading it now raises an error.
-        return await load_theme(store), await load_controls(store)
+        return await load(store)
 
     assert asyncio.run(run()) == expected
 
@@ -103,6 +127,8 @@ def test_game_works_without_a_store() -> None:
     asyncio.run(save_theme(BrokenStore(), "ocean"))
     assert asyncio.run(load_controls(BrokenStore())) == "digit"
     asyncio.run(save_controls(BrokenStore(), "cell"))
+    assert asyncio.run(load_limit(BrokenStore())) == "off"
+    asyncio.run(save_limit(BrokenStore(), "on"))
 
 
 def test_game_starts_when_the_store_never_answers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,8 +159,9 @@ def test_game_and_settings_do_not_share_a_key() -> None:
     store = FakeStore()
     asyncio.run(save_theme(store, "ocean"))
     asyncio.run(save_controls(store, "cell"))
+    asyncio.run(save_limit(store, "on"))
     asyncio.run(save_game(store, ""))
-    assert len(store.keys) == 3
+    assert len(store.keys) == 4
 
 
 @pytest.mark.parametrize("saved", [None, "", "{}", "ocean", 5, ["{}"]])

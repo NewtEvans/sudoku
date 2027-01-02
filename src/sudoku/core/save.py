@@ -22,6 +22,7 @@ def to_text(game: Game, difficulty: Difficulty) -> str:
             "picked": game.picked,
             "seconds": int(game.seconds),
             "notes": sorted([*cell, sorted(digits)] for cell, digits in game.noted.items()),
+            "limit": game.limit,
         }
     )
 
@@ -37,12 +38,13 @@ def from_text(text: str) -> tuple[Game, Difficulty]:
             _string(data["values"]),
             {((_int(row), _int(col)), _int(digit)) for row, col, digit in data["mistakes"]},
             None if data["picked"] is None else _int(data["picked"]),
-            # Older saves have no time or notes.
+            # Older saves have no time, notes or limit.
             _int(data.get("seconds", 0)),
             {
                 (_int(row), _int(col)): {_int(digit) for digit in digits}
                 for row, col, digits in data.get("notes", [])
             },
+            None if data.get("limit") is None else _int(data["limit"]),
         )
         return game, Difficulty[data["difficulty"]]
     except (KeyError, TypeError, RecursionError) as error:

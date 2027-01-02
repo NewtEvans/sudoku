@@ -29,7 +29,8 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 - Two ways to play. Digit first: `pick()` a digit, then `tap()` or `note()` cells. Cell first: `choose()` a cell, then `enter()` or `enter_note()` digits. New rules must work in both. Correct digits are locked; only mistakes can be replaced or erased.
 - The mistake limit belongs to the game and never changes during it, so changing the setting starts a new game. Use `is_over` (won or lost) to ask whether the game has ended, not `is_won`.
 - `core/save.py` turns a game into versioned JSON, and `Game.restore()` checks that the state is consistent. When adding a field, either give it a default for older saves (as `seconds` does) or raise `_VERSION`, which refuses all older saves.
-- `core/stats.py` counts finished games. It remembers the last counted puzzle, so the same game never counts twice, even if the app ends between storing the game and the statistics.
+- `hints.py` finds the next step with `Grid` from `techniques.py`, and leaves out the steps that the digit does not need. `Game` holds the hint until a digit is placed or erased, and `ui/texts.py` puts it into words.
+- `core/stats.py` counts finished games. A win with hints is counted apart and has no time. It remembers the last counted puzzle, so the same game never counts twice, even if the app ends between storing the game and the statistics.
 
 ### UI
 - `SudokuApp` in `ui/app.py` builds the controls once. `_refresh()` then sets all their colors, sizes and texts from the game, window and theme. Player changes go through `_changed()`, which redraws and saves.

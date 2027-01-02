@@ -126,7 +126,7 @@ class CellLook:
 
 def cell_looks(game: Game, palette: Palette) -> dict[Cell, CellLook]:
     """Decide how every cell looks in the current state of the game."""
-    paths = _paths(game)
+    paths = frozenset[Cell]() if game.hint else _paths(game)
     return {
         (row, col): _cell_look(game, row, col, palette, paths)
         for row in range(SIZE)
@@ -180,9 +180,26 @@ def _background(game: Game, row: int, col: int, palette: Palette, paths: frozens
         return palette.selected
     if game.is_wrong(row, col) or (row, col) in game.clashes:
         return palette.wrong
+    if game.hint is not None:
+        return _hint_background(game, row, col, palette)
     digit = game.get(row, col)
     if digit != EMPTY and digit == game.picked:
         return palette.same
     if (row, col) in paths:
         return palette.peer
     return palette.cell
+
+
+def _hint_background(game: Game, row: int, col: int, palette: Palette) -> str:
+    """Show only the hint, without the picked digit: both would use the same colors."""
+    hint, step = game.hint, game.hint_step
+    if hint is None or step is None:
+        return palette.cell
+    explained = game.hint_stage > 0
+    is_last = game.hint_stage == len(hint.steps)
+    # A cell that is the only place to look at can not be kept secret.
+    if (row, col) == hint.cell and (is_last or not (explained or step.area)):
+        return palette.selected if game.selected is None else palette.same
+    if explained and (row, col) in step.cells:
+        return palette.same
+    return palette.peer if (row, col) in step.area else palette.cell

@@ -7,11 +7,13 @@ from random import Random
 
 from sudoku.core.board import EMPTY, SIZE, Board
 from sudoku.core.generator import Difficulty, generate
+from sudoku.core.hints import Hint, HintStep, find_hint
 from sudoku.core.rules import Cell, is_solved, peers
 from sudoku.core.solver import count_solutions, solve
 
 MISTAKE_LIMIT = 3  # For games that are played with a limit.
 _MAX_SECONDS = 10**9  # About 30 years. More can only be a damaged save.
+_MAX_HINTS = 10**6
 
 
 class Game:
@@ -20,6 +22,7 @@ class Game:
     Digit first: pick() a digit, then tap() or note() the cells it goes to.
     Cell first: choose() a cell, then enter() or enter_note() the digits for it.
     With a limit, that many mistakes lose the game. Nothing can be changed then.
+    ask_hint() helps in both ways to play. It never changes a cell.
     """
 
     def __init__(self, board: Board, limit: int | None = None) -> None:
@@ -39,6 +42,9 @@ class Game:
         self._seconds = 0.0
         self._notes: dict[Cell, set[int]] = {}  # Never an empty set.
         self._clashes: frozenset[Cell] = frozenset()
+        self._hints = 0
+        self._hint: Hint | None = None
+        self._hint_stage = 0
 
     @classmethod
     def new(
@@ -57,6 +63,7 @@ class Game:
         seconds: int,
         notes: Mapping[Cell, Set[int]],
         limit: int | None = None,
+        hints: int = 0,
     ) -> Game:
         """Continue a game from what its properties returned. The notes are those of noted.
 
@@ -68,8 +75,11 @@ class Game:
             raise ValueError("the time is out of range")
         if limit is not None and len(mistakes) > limit:
             raise ValueError("there are more mistakes than the limit allows")
+        if not 0 <= hints <= _MAX_HINTS:
+            raise ValueError("the number of hints is out of range")
         game = cls(puzzle, limit)
         game._seconds = float(seconds)
+        game._hints = hints
         if picked is not None:
             game.pick(picked)
         for (row, col), digit in mistakes:
@@ -199,6 +209,49 @@ class Game:
         """The cells whose digits refused the last note, until the next action."""
         return self._clashes
 
+    @property
+    def hints(self) -> int:
+        """How many hints were used. All steps of one hint count once."""
+        return self._hints
+
+    @property
+    def hint(self) -> Hint | None:
+        """The hint that is shown, until a digit is placed or erased."""
+        return self._hint
+
+    @property
+    def hint_stage(self) -> int:
+        """0 while the hint only shows where to look, then the number of its step."""
+        return self._hint_stage
+
+    @property
+    def hint_step(self) -> HintStep | None:
+        """The step that the hint is at. At stage 0, the one to look for."""
+        return self._hint.steps[max(self._hint_stage - 1, 0)] if self._hint else None
+
+    def ask_hint(self) -> bool:
+        """Show where the next step is. Asked again, explain it, one thought at a time.
+
+        Mistakes count as empty cells. Return False if there is no step to show, which
+        is so only in a game that is over or saved by an old version.
+        """
+        if self.is_over:
+            return False
+        if self._hint is not None:
+            self._hint_stage = min(self._hint_stage + 1, len(self._hint.steps))
+            return True
+        board = self._board.copy()
+        for row in range(SIZE):
+            for col in range(SIZE):
+                if self.is_wrong(row, col):
+                    board.set(row, col, EMPTY)
+        self._hint, self._hint_stage = find_hint(board), 0
+        if self._hint is None:
+            return False
+        self._hints += 1
+        self._selected = None  # So that only the hint stands out.
+        return True
+
     def remaining(self, digit: int) -> int:
         """Count the cells that still need this digit. Wrongly placed ones do not help."""
         return sum(
@@ -304,6 +357,7 @@ class Game:
     def _place(self, cell: Cell, digit: int) -> None:
         """Write a digit. A mistake is counted, a correct digit clears the notes it settles."""
         self._board.set(*cell, digit)
+        self._hint = None
         if self.is_wrong(*cell):
             self._mistakes.add((cell, digit))
             return
@@ -344,6 +398,7 @@ class Game:
             return
         if self.is_wrong(*self._selected):
             self._board.set(*self._selected, EMPTY)
+            self._hint = None
         elif self._board.get(*self._selected) == EMPTY:
             self._notes.pop(self._selected, None)
 

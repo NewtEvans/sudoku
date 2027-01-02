@@ -15,10 +15,11 @@ _VERSION = 1  # Raise it when the format changes. Older statistics are then refu
 class Results:
     """The finished games of one difficulty. The names of the fields are stored."""
 
-    won: int = 0
+    won: int = 0  # Without hints. Only these have a best and an average time.
     lost: int = 0  # To the mistake limit.
-    seconds: int = 0  # All won games together.
-    best: int | None = None  # The shortest time of a won game.
+    seconds: int = 0  # All games in won together.
+    best: int | None = None  # The shortest time of a game in won.
+    hinted: int = 0  # Won with hints.
 
     def __post_init__(self) -> None:
         for name, value in asdict(self).items():
@@ -55,6 +56,9 @@ class Stats:
         old = self.of(difficulty)
         if game.is_lost:
             self._results[difficulty] = replace(old, lost=old.lost + 1)
+            return False
+        if game.hints:
+            self._results[difficulty] = replace(old, hinted=old.hinted + 1)
             return False
         seconds = int(game.seconds)  # As it is shown.
         is_best = old.best is None or seconds < old.best
@@ -96,6 +100,7 @@ class Stats:
                     lost=found["lost"],
                     seconds=found["seconds"],
                     best=found["best"],
+                    hinted=found.get("hinted", 0),  # Missing before there were hints.
                 )
             return stats
         except (KeyError, TypeError, AttributeError, RecursionError) as error:

@@ -164,3 +164,25 @@ def test_notes_show_only_in_an_empty_cell(game: Game) -> None:
     game.tap(0, 2)
     assert look(game, 0, 2).notes == set()
     assert look(game, 0, 2).text == "1"
+
+
+def test_hint_shows_the_area_first_and_then_the_cell(game: Game) -> None:
+    game.pick(5)
+    game.ask_hint()
+    hint = game.hint
+    assert hint is not None
+    [step] = hint.steps
+
+    def cells(background: str) -> set[tuple[int, int]]:
+        looks = cell_looks(game, PAPER).items()
+        return {cell for cell, each in looks if each.background == background}
+
+    assert cells(PAPER.peer) == step.area
+    assert cells(PAPER.same) == cells(PAPER.selected) == set()  # Not even the picked 5.
+    game.ask_hint()
+    assert cells(PAPER.selected) == {hint.cell}
+    assert cells(PAPER.same) == step.cells
+    assert cells(PAPER.peer) == step.area - step.cells - {hint.cell}
+    game.select(8, 0)
+    assert cells(PAPER.selected) == {(8, 0)}
+    assert hint.cell in cells(PAPER.same)

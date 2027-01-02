@@ -3,7 +3,7 @@
 from random import Random
 
 import pytest
-from puzzles import PUZZLE, SOLUTION
+from puzzles import HARD, PUZZLE, SOLUTION
 
 from sudoku.core.board import Board
 from sudoku.core.game import MISTAKE_LIMIT, Game
@@ -738,3 +738,67 @@ class TestLimit:
     def test_rejects_an_impossible_limit(self, limit: int) -> None:
         with pytest.raises(ValueError, match="limit"):
             Game(Board.from_string(PUZZLE), limit)
+
+
+class TestHints:
+    @pytest.fixture
+    def game(self) -> Game:
+        return Game(Board.from_string(PUZZLE))
+
+    def test_first_shows_where_to_look_then_explains(self, game: Game) -> None:
+        assert (game.hint, game.hint_step, game.hints) == (None, None, 0)
+        before = game.values
+        assert game.ask_hint()
+        hint = game.hint
+        assert hint is not None
+        assert (game.hint_stage, game.hint_step, game.hints) == (0, hint.steps[0], 1)
+        for _ in range(3):  # Stays at the last step.
+            assert game.ask_hint()
+            assert (game.hint, game.hint_stage, game.hints) == (hint, 1, 1)
+        assert game.values == before
+
+    @pytest.mark.parametrize("cell_first", [False, True])
+    def test_stays_until_a_digit_is_placed(self, game: Game, cell_first: bool) -> None:
+        game.ask_hint()
+        assert game.hint is not None
+        cell, digit = game.hint.cell, game.hint.digit
+        if cell_first:
+            game.choose(*cell)
+            assert game.hint is not None
+            game.enter(digit)
+        else:
+            game.pick(digit)
+            assert game.hint is not None
+            game.tap(*cell)
+        assert game.hint is None
+        assert game.get(*cell) == digit
+        game.ask_hint()
+        assert (game.hint_stage, game.hints) == (0, 2)
+
+    def test_mistakes_do_not_mislead(self, game: Game) -> None:
+        game.ask_hint()
+        right = game.hint
+        assert right is not None
+        game.select(*right.cell)
+        game.enter(right.digit % 9 + 1)
+        assert game.is_wrong(*right.cell)
+        assert game.hint is None
+        game.ask_hint()
+        assert game.hint == right
+        game.select(*right.cell)
+        game.erase()
+        assert game.hint is None
+
+    def test_none_in_a_game_that_is_over(self) -> None:
+        won = Game(Board.from_string(SOLUTION))
+        lost = Game(Board.from_string(PUZZLE), 1)
+        lost.select(0, 2)
+        lost.enter(1)
+        for game in (won, lost):
+            assert not game.ask_hint()
+            assert (game.hint, game.hints) == (None, 0)
+
+    def test_none_when_the_techniques_are_not_enough(self) -> None:
+        game = Game(Board.from_string(HARD[0]))
+        assert not game.ask_hint()
+        assert game.hints == 0

@@ -46,7 +46,7 @@ def rate(board: Board) -> Rating | None:
     while grid.left:
         candidates = sum(options.bit_count() for options in grid.options)
         if len(ways) < _FIRST_STEPS:
-            ways.append(len({index for each in PLACING for (index,), _ in grid.steps(each)}))
+            ways.append(len({index for each in PLACING for (index,), *_ in grid.steps(each)}))
         for technique in Technique:
             step = next(grid.steps(technique), None)
             if step is not None:

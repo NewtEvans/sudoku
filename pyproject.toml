@@ -28,6 +28,13 @@ dev = [
 [tool.flet]
 # The app name shown on the phone.
 product = "Sudoku"
+# Behind the transparent src/assets/icon.svg. The Paper theme's page color.
+icon_background = "#F6F3EA"
+
+[tool.flet.splash]
+# Shows the same icon. The page colors of the Paper and Night themes.
+color = "#F6F3EA"
+dark_color = "#16150F"
 
 [tool.flet.android]
 # Android's identity of the app. Never change it: a new ID is a new app, without the saved game.

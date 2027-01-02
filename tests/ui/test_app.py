@@ -8,7 +8,7 @@ from typing import Any
 
 import flet as ft
 import pytest
-from puzzles import PUZZLE, SOLUTION
+from puzzles import HARD, PUZZLE, SOLUTION
 
 from sudoku.core.board import Board
 from sudoku.core.game import Game
@@ -391,6 +391,7 @@ class TestKeyboard:
             "new-game",
             "settings",
             "stats",
+            "hint",
             "erase",
             *(f"digit-{digit}" for digit in range(1, 10)),
         ]:
@@ -1465,6 +1466,61 @@ class TestLimit:
         assert again.find("saved-game").value == "Easy \u00b7 Mistakes: 1/3"
 
 
+class TestHints:
+    @pytest.mark.parametrize("controls", ["digit", "cell"])
+    def test_two_presses_and_the_player_places_the_digit(
+        self, new_games: list[Difficulty], controls: str
+    ) -> None:
+        screen = Screen(FakePage(), controls=controls)
+        screen.page.run_tasks()
+        before = screen.app.game.values
+        screen.tap("hint")
+        assert screen.find("hint-text").value.startswith("Look at this ")
+        assert not screen.find("stats").visible
+        screen.press("H")
+        assert " fits only here" in screen.find("hint-text").value
+        hint = screen.app.game.hint
+        assert hint is not None
+        cell = "cell-{}-{}".format(*hint.cell)
+        assert screen.background(cell) == PAPER.selected
+        assert screen.app.game.values == before
+        for key in [f"digit-{hint.digit}", cell][:: 1 if controls == "digit" else -1]:
+            screen.tap(key)
+        assert screen.text(*hint.cell) == str(hint.digit)
+        assert screen.find("hint-text").value == ""
+        assert screen.find("stats").visible
+        screen.page.run_tasks()
+        assert from_text(screen.saved_games[-1])[0].hints == 1
+
+    def test_win_shows_them_and_is_counted_apart(self, almost_solved: Screen) -> None:
+        almost_solved.tap("hint")
+        almost_solved.tap("digit-4")
+        almost_solved.tap("cell-0-2")
+        almost_solved.page.run_tasks()
+        assert almost_solved.find("result-hints").value == "Hints: 1"
+        results = Stats.from_text(almost_solved.saved_stats[-1]).of(Difficulty.EASY)
+        assert results == Results(hinted=1)
+        almost_solved.tap("cancel")
+        almost_solved.tap("hint")  # The game is over.
+        assert almost_solved.find("hint-text").value == ""
+
+    def test_says_when_there_is_no_simple_step(self, screen: Screen) -> None:
+        screen.app.game = Game(Board.from_string(HARD[0]))
+        screen.tap("hint")
+        assert screen.find("hint-text").value == "No simple step found"
+        assert screen.app.game.hints == 0
+        row, col = divmod(HARD[0].index("0"), 9)
+        screen.tap(f"digit-{HARD[1][row * 9 + col]}")
+        screen.tap(f"cell-{row}-{col}")
+        assert screen.find("hint-text").value == ""
+
+    def test_nothing_while_generating(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        screen.tap("choose-hard")
+        screen.press("H")
+        assert screen.app.game.hints == 0
+
+
 class TestStats:
     def win(self, screen: Screen) -> None:
         screen.tap("digit-4")
@@ -1476,16 +1532,16 @@ class TestStats:
 
     def test_win_is_counted_and_shown(self, almost_solved: Screen) -> None:
         almost_solved.tap("stats")
-        assert almost_solved.find("stats-easy").value == "Won: 0 \u00b7 Lost: 0"
+        assert almost_solved.find("stats-easy").value.startswith("Won: 0 \u00b7 Lost: 0")
         almost_solved.tap("close")
         almost_solved.app.game.add_time(62)
         self.win(almost_solved)
         assert almost_solved.find("new-best").value == "New best time!"
         almost_solved.tap("cancel")
         almost_solved.tap("stats")
-        text = "Won: 1 \u00b7 Lost: 0\nBest: 1:02 \u00b7 Average: 1:02"
+        text = "Won: 1 \u00b7 Lost: 0\nBest: 1:02 \u00b7 Average: 1:02\nWon with hints: 0"
         assert almost_solved.find("stats-easy").value == text
-        assert almost_solved.find("stats-hard").value == "Won: 0 \u00b7 Lost: 0"
+        assert almost_solved.find("stats-hard").value.startswith("Won: 0 \u00b7 Lost: 0")
         assert self.easy(almost_solved).won == 1
 
     def test_slower_win_is_not_a_new_best(self, almost_solved: Screen) -> None:

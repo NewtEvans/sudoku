@@ -194,6 +194,25 @@ def test_save_from_before_the_limit_has_none() -> None:
     assert from_text(json.dumps(data))[0].limit is None
 
 
+def test_hints_are_saved() -> None:
+    game = played()
+    game.ask_hint()
+    loaded, _ = from_text(to_text(game, Difficulty.EASY))
+    assert (loaded.hints, loaded.hint) == (1, None)
+
+
+def test_save_from_before_hints_has_none() -> None:
+    data = json.loads(changed())
+    del data["hints"]
+    assert from_text(json.dumps(data))[0].hints == 0
+
+
+@pytest.mark.parametrize("hints", [-1, 1.5, True, None, 10**9])
+def test_damaged_number_of_hints(hints: Any) -> None:
+    with pytest.raises(ValueError):
+        from_text(changed(hints=hints))
+
+
 def test_lost_game_stays_lost() -> None:
     game = Game(Board.from_string(PUZZLE), 3)
     game.choose(*CELL)

@@ -52,6 +52,21 @@ def test_loss_has_no_time() -> None:
     assert stats.of(Difficulty.HARD) == Results(lost=1)
 
 
+def test_win_with_hints_is_counted_apart() -> None:
+    stats = Stats()
+    stats.record(finished(100), Difficulty.EASY)
+    helped = Game.restore(Board.from_string(HARD[0]), HARD[1], set(), None, 5, {}, hints=1)
+    assert not stats.record(helped, Difficulty.EASY)
+    assert stats.of(Difficulty.EASY) == Results(won=1, seconds=100, best=100, hinted=1)
+    assert Stats.from_text(stats.to_text()).of(Difficulty.EASY).hinted == 1
+
+
+def test_statistics_from_before_hints_have_none() -> None:
+    data = json.loads(Stats().to_text())
+    data["results"] = {"EASY": {"won": 1, "lost": 0, "seconds": 9, "best": 9}}
+    assert Stats.from_text(json.dumps(data)).of(Difficulty.EASY) == Results(1, 0, 9, 9, hinted=0)
+
+
 def test_difficulties_are_separate() -> None:
     stats = Stats()
     stats.record(finished(50), Difficulty.EASY)

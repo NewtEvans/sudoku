@@ -37,7 +37,7 @@ from sudoku.ui.settings import (
     save_theme,
 )
 from sudoku.ui.style import THEMES, CellLook, Palette, cell_looks
-from sudoku.ui.texts import format_time, summary
+from sudoku.ui.texts import NO_HINT, format_time, hint_text, summary
 
 _MARGIN = 12  # Around the whole screen.
 _GAP = 12  # Between the parts of the screen.
@@ -45,7 +45,7 @@ _HEADER = 52
 _MIN_BUTTON, _MAX_BUTTON = 56, 80  # The number pad.
 _PAD_ROWS = 2
 _PAD_GAP = 8
-_SWITCH = 36  # The row with the statistics and the switch for notes.
+_SWITCH = 36  # The row with the statistics, the hints and the switch for notes.
 
 _THIN, _THICK = 1, 3  # Grid lines.
 _LINES = 2 * BOX * _THIN + (BOX + 1) * _THICK
@@ -112,6 +112,7 @@ class SudokuApp:
         self._end_shown = False  # The dialog after a won or lost game.
         self._stats = stats  # None if they could not be read. They are left alone then.
         self._new_best = False  # The won game was the fastest one.
+        self._no_hint_for: str | None = None  # The digits that no hint was found for.
         self._noting = False  # The player writes notes instead of digits.
         self._store = store
         self._unsaved: str | None = None  # The latest game that waits to be stored.
@@ -249,6 +250,19 @@ class SudokuApp:
         self._stats_button = _button("stats", ft.Icon(ft.Icons.BAR_CHART, size=22), self._ask_stats)
         self._stats_button.width, self._stats_button.height = 44, _SWITCH
         self._stats_button.tooltip = "Statistics"
+        self._hint_button = _button(
+            "hint", ft.Icon(ft.Icons.LIGHTBULB_OUTLINE, size=22), self._ask_hint
+        )
+        self._hint_button.width, self._hint_button.height = 44, _SWITCH
+        self._hint_button.tooltip = "Hint"
+        self._hint_text = ft.Text(
+            key="hint-text",
+            size=13,
+            style=ft.TextStyle(height=1.1),
+            max_lines=3,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
+        )
         digits = list(self._digit_buttons.values())
         pad = ft.Column(
             [
@@ -263,8 +277,8 @@ class SudokuApp:
                 self._header,
                 self._grid,
                 ft.Row(
-                    [self._stats_button, self._notes_button],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    [self._stats_button, self._hint_button, self._hint_text, self._notes_button],
+                    spacing=_PAD_GAP,
                 ),
                 pad,
             ],
@@ -356,7 +370,18 @@ class SudokuApp:
         self._title.color = self._time.color = self._status.color = palette.ink
         self._time.value = format_time(self.game.seconds)
         self._status.value = "Generating..." if self._busy else summary(self.game, self._difficulty)
-        for button in (self._new_game, self._gear, self._stats_button, self._erase_button):
+        no_hint = self._no_hint_for == self.game.values
+        self._hint_text.value = NO_HINT if no_hint else hint_text(self.game)
+        self._hint_text.color = palette.ink
+        # Makes room for the text on a narrow screen.
+        self._stats_button.visible = not self._hint_text.value
+        for button in (
+            self._new_game,
+            self._gear,
+            self._stats_button,
+            self._hint_button,
+            self._erase_button,
+        ):
             _paint(button, palette, disabled=self._busy)
         self._erase_button.height = button_height
         self._paint_switch(palette)
@@ -598,6 +623,13 @@ class SudokuApp:
         self._changed()
         self._erased = (cell, monotonic()) if wrong else None
 
+    def _ask_hint(self) -> None:
+        if self._busy or self.game.is_over:
+            return
+        self._set_visible(True)
+        self._no_hint_for = None if self.game.ask_hint() else self.game.values
+        self._changed()
+
     def _move(self, rows: int, cols: int) -> None:
         self._go_to(*self._neighbor(rows, cols))
 
@@ -623,6 +655,8 @@ class SudokuApp:
                 self._tap(*self.game.selected)
         elif key in ("0", "Backspace", "Delete"):
             self._erase()
+        elif key == "H":
+            self._ask_hint()
         elif key == "N":
             self._ask_new_game()
         elif key == "P":

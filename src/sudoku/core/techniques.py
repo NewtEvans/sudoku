@@ -1,6 +1,6 @@
 """Solves a puzzle the way a person does, to tell which techniques it needs."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from enum import IntEnum
 from itertools import combinations
 
@@ -23,27 +23,30 @@ class Technique(IntEnum):
 # These fill a cell. The others only rule digits out.
 PLACING = (Technique.BOX_PLACE, Technique.LINE_PLACE, Technique.ONLY_DIGIT)
 
-# Digits, as a set of them (see below), and the cells they go to or are ruled out of.
-type Step = tuple[Iterable[int], int]
+# What a step changes and why: the cells, the digits that go there or are ruled out there
+# (as a set, see below), the cells that are the reason, and the unit they are the reason in.
+# ONLY_DIGIT has no such cells and no unit, and X_WING has two lines.
+type Step = tuple[Collection[int], int, Collection[int], frozenset[int]]
 
 # Cells are numbered 0-80 here, row by row. A set of digits is an int, like in
 # solver.py: bit n is on when it holds digit n.
 _ALL = sum(1 << digit for digit in range(1, SIZE + 1))
-_ROWS = [frozenset(range(row * SIZE, row * SIZE + SIZE)) for row in range(SIZE)]
-_COLS = [frozenset(range(col, CELLS, SIZE)) for col in range(SIZE)]
-_BOXES = [
+ROWS = [frozenset(range(row * SIZE, row * SIZE + SIZE)) for row in range(SIZE)]
+COLS = [frozenset(range(col, CELLS, SIZE)) for col in range(SIZE)]
+BOXES = [
     frozenset((top + r) * SIZE + left + c for r in range(BOX) for c in range(BOX))
     for top in range(0, SIZE, BOX)
     for left in range(0, SIZE, BOX)
 ]
-_LINES = [*_ROWS, *_COLS]
-_UNITS = [*_LINES, *_BOXES]
+_NOWHERE = frozenset[int]()
+_LINES = [*ROWS, *COLS]
+_UNITS = [*_LINES, *BOXES]
 _PEERS = [[row * SIZE + col for row, col in peers(*divmod(index, SIZE))] for index in range(CELLS)]
 # Every box with every line that crosses it, both ways round: the cells they share,
-# the other cells of the first one and the other cells of the second one.
+# the other cells of the first one, the other cells of the second one, and the first one.
 _CROSSINGS = [
-    (box & line, one - other, other - one)
-    for box in _BOXES
+    (box & line, one - other, other - one, one)
+    for box in BOXES
     for line in _LINES
     if box & line
     for one, other in [(box, line), (line, box)]
@@ -89,7 +92,7 @@ class Grid:
         """Find where a technique helps now. Steps may be taken while this goes on."""
         match technique:
             case Technique.BOX_PLACE:
-                return self._only_place(_BOXES)
+                return self._only_place(BOXES)
             case Technique.LINE_PLACE:
                 return self._only_place(_LINES)
             case Technique.ONLY_DIGIT:
@@ -105,7 +108,7 @@ class Grid:
 
     def take(self, technique: Technique, step: Step) -> None:
         """Make the change that the step of this technique allows."""
-        cells, digits = step
+        cells, digits, _, _ = step
         for index in cells:
             if technique in PLACING:
                 self._place(index, digits)
@@ -126,7 +129,7 @@ class Grid:
         for peer in _PEERS[index]:
             self.options[peer] &= ~bit
 
-    def _any(self, cells: Iterable[int]) -> int:
+    def any_of(self, cells: Iterable[int]) -> int:
         """The digits that fit in at least one of the cells."""
         digits = 0
         for index in cells:
@@ -151,18 +154,18 @@ class Grid:
                     bit = self.options[index] & once
                     # Two digits for one cell can only be a puzzle without a solution.
                     if bit.bit_count() == 1:
-                        yield (index,), bit
+                        yield (index,), bit, (), unit
 
     def _only_digit(self) -> Iterator[Step]:
         for index in range(CELLS):
             if self.options[index].bit_count() == 1:
-                yield (index,), self.options[index]
+                yield (index,), self.options[index], (), _NOWHERE
 
     def _locked(self) -> Iterator[Step]:
-        for shared, rest, others in _CROSSINGS:
-            locked = self._any(shared) & ~self._any(rest)
-            if locked and self._any(others) & locked:
-                yield others, locked
+        for shared, rest, others, unit in _CROSSINGS:
+            locked = self.any_of(shared) & ~self.any_of(rest)
+            if locked and self.any_of(others) & locked:
+                yield others, locked, shared, unit
 
     def _group(self, size: int) -> Iterator[Step]:
         """Find as many cells as digits that belong together in a unit."""
@@ -170,10 +173,10 @@ class Grid:
             # Cells with no other digits than these: no other cell can have them.
             few = [index for index in unit if 2 <= self.options[index].bit_count() <= size]
             for cells in combinations(few, size):
-                digits = self._any(cells)
+                digits = self.any_of(cells)
                 rest = unit.difference(cells)
-                if digits.bit_count() == size and self._any(rest) & digits:
-                    yield rest, digits
+                if digits.bit_count() == size and self.any_of(rest) & digits:
+                    yield rest, digits, cells, unit
             # Digits with no other cells than these: these cells can not have others.
             places = []
             for digit in range(1, SIZE + 1):
@@ -183,11 +186,11 @@ class Grid:
             for group in combinations(places, size):
                 shared = set[int]().union(*(found for _, found in group))
                 others = _ALL & ~sum(bit for bit, _ in group)
-                if len(shared) == size and self._any(shared) & others:
-                    yield shared, others
+                if len(shared) == size and self.any_of(shared) & others:
+                    yield shared, others, shared, unit
 
     def _x_wing(self) -> Iterator[Step]:
-        for lines, crossing in ((_ROWS, _COLS), (_COLS, _ROWS)):
+        for lines, crossing in ((ROWS, COLS), (COLS, ROWS)):
             twice = [self._counts(line)[1] for line in lines]
             for one, two in combinations(range(SIZE), 2):
                 shared = twice[one] & twice[two]
@@ -200,5 +203,5 @@ class Grid:
                     crossed = [line for line in crossing if line & places]
                     if len(crossed) == 2:
                         rest = (crossed[0] | crossed[1]) - both
-                        if self._any(rest) & bit:
-                            yield rest, bit
+                        if self.any_of(rest) & bit:
+                            yield rest, bit, places, both

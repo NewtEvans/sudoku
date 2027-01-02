@@ -30,6 +30,7 @@ def new_game_dialog(
     results = [
         _text(f"Time: {format_time(game.seconds)}", palette, "result-time"),
         _text(mistakes(game), palette, "result"),
+        _text(f"Hints: {game.hints}", palette, "result-hints"),
     ]
     if new_best:
         best = _text("New best time!", palette, "new-best")
@@ -132,6 +133,7 @@ def _results(difficulty: Difficulty, results: Results, palette: Palette) -> ft.C
     if results.best is not None and results.average is not None:
         best, average = format_time(results.best), format_time(results.average)
         lines.append(f"Best: {best} \u00b7 Average: {average}")
+    lines.append(f"Won with hints: {results.hinted}")
     return ft.Column([name, _text("\n".join(lines), palette, key)], spacing=0)
 
 

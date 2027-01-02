@@ -126,11 +126,10 @@ class Screen:
         self.tap("close")
 
     def switch_limit(self, on: bool) -> None:
-        """Turn the limit of mistakes on or off in the settings."""
+        """Open the settings and turn the limit of mistakes on or off."""
         self.tap("settings")
         self.find("limit").value = on
         self.find("limit").on_change(None)
-        self.tap("close")
 
     def press(self, key: str, ctrl: bool = False) -> None:
         event = SimpleNamespace(key=key, ctrl=ctrl, alt=False, meta=False, shift=False)
@@ -1293,6 +1292,7 @@ class TestLimit:
     def test_switch_is_off_at_first_and_every_change_is_saved(self, screen: Screen) -> None:
         screen.tap("settings")
         assert screen.find("limit").value is False
+        assert screen.find("limit-hint").value == "Turning it on starts a new game"
         screen.tap("close")
         screen.switch_limit(True)
         screen.page.run_tasks()
@@ -1367,20 +1367,75 @@ class TestLimit:
         closing.on_dismiss(None)
         assert limited.page.dialogs[0].title.value == "Game over"
 
-    def test_turning_it_on_does_not_end_the_current_game(self, screen: Screen) -> None:
-        self.play(screen, 1, 2, 9)
-        screen.switch_limit(True)
-        assert screen.find("status").value == "Easy \u00b7 Mistakes: 3"
-        self.play(screen, 4)
-        assert screen.text(0, 2) == "4"
+    def test_turning_it_on_restarts_an_untouched_game_at_once(
+        self, screen: Screen, new_games: list[Difficulty]
+    ) -> None:
         screen.tap("new-game")
-        screen.tap("choose-easy")
+        screen.tap("choose-hard")
         screen.page.run_tasks()
+        screen.tap("digit-4")  # Only picked.
+        screen.switch_limit(True)
+        assert screen.page.dialogs == []
+        screen.page.run_tasks()
+        assert new_games == [Difficulty.EASY, Difficulty.HARD, Difficulty.HARD]
+        assert screen.find("status").value == "Hard \u00b7 Mistakes: 0/3"
+        assert from_text(screen.saved_games[-1])[0].limit == 3
+
+    def test_turning_it_on_asks_before_it_replaces_a_game(
+        self, screen: Screen, new_games: list[Difficulty]
+    ) -> None:
+        self.play(screen, 4)
+        screen.switch_limit(True)
+        assert len(screen.page.dialogs) == 1
+        assert screen.page.dialogs[0].title.value == "Start a new game?"
+        screen.page.run_tasks()
+        assert (new_games, screen.saved_limits) == ([Difficulty.EASY], [])
+        screen.tap("confirm-limit")
+        screen.page.run_tasks()
+        assert screen.page.dialogs == []
+        assert new_games == [Difficulty.EASY, Difficulty.EASY]
+        assert screen.saved_limits == ["on"]
+        assert screen.text(0, 2) == ""
         assert screen.find("status").value == "Easy \u00b7 Mistakes: 0/3"
+
+    @pytest.mark.parametrize(
+        "leave",
+        [lambda screen: screen.tap("cancel"), lambda screen: screen.page.pop_dialog()],
+        ids=["cancel", "tap outside"],
+    )
+    def test_refusing_keeps_the_game_and_leaves_it_off(
+        self, screen: Screen, new_games: list[Difficulty], leave: Callable[[Screen], None]
+    ) -> None:
+        self.play(screen, 1, 2, 9)
+        game = screen.app.game
+        screen.switch_limit(True)
+        leave(screen)
+        screen.page.run_tasks()
+        assert screen.page.dialogs == []
+        assert screen.app.game is game
+        assert screen.find("status").value == "Easy \u00b7 Mistakes: 3"
+        assert (new_games, screen.saved_limits) == ([Difficulty.EASY], [])
+        screen.tap("settings")
+        assert screen.find("limit").value is False
+
+    def test_turning_it_off_and_on_again_keeps_a_game_with_the_limit(
+        self, limited: Screen, new_games: list[Difficulty]
+    ) -> None:
+        self.play(limited, 1)
+        limited.switch_limit(False)
+        assert limited.find("limit-hint").value == "Turning it off applies from the next game"
+        limited.tap("close")
+        limited.switch_limit(True)
+        limited.tap("close")
+        limited.page.run_tasks()
+        assert limited.saved_limits == ["off", "on"]
+        assert new_games == [Difficulty.EASY]
+        assert limited.find("status").value == "Easy \u00b7 Mistakes: 1/3"
 
     def test_turning_it_off_does_not_rescue_the_current_game(self, limited: Screen) -> None:
         self.play(limited, 1, 2)
         limited.switch_limit(False)
+        limited.tap("close")
         assert limited.find("status").value == "Easy \u00b7 Mistakes: 2/3"
         self.play(limited, 9)
         assert limited.page.dialogs[0].title.value == "Game over"

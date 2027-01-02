@@ -154,6 +154,11 @@ class Game:
             self._seconds += seconds
 
     @property
+    def is_touched(self) -> bool:
+        """Tell whether a new game would lose anything: digits, notes or mistakes."""
+        return self.values != self.puzzle or bool(self._mistakes or self._notes)
+
+    @property
     def is_won(self) -> bool:
         return is_solved(self._board)
 

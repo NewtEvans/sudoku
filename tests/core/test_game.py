@@ -614,6 +614,33 @@ class TestCellFirst:
         assert (game.get(*CELL), game.get(1, 7), game.mistakes) == (RIGHT, 4, 1)
 
 
+class TestIsTouched:
+    def test_looking_around_changes_nothing(self, game: Game) -> None:
+        game.select(*CELL)
+        game.pick(RIGHT)
+        game.add_time(60)
+        assert not game.is_touched
+
+    @pytest.mark.parametrize("digit", [RIGHT, WRONG])
+    def test_digit(self, game: Game, digit: int) -> None:
+        game.choose(*CELL)
+        game.enter(digit)
+        assert game.is_touched
+
+    def test_erased_mistake_still_counts(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter(WRONG)
+        game.erase()
+        assert game.is_touched
+
+    def test_note_counts_until_it_is_removed(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter_note(RIGHT)
+        assert game.is_touched
+        game.enter_note(RIGHT)
+        assert not game.is_touched
+
+
 class TestLimit:
     """Three mistakes in PUZZLE: a 1, a 2 and a 9 in (0, 2)."""
 

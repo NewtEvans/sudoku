@@ -9,6 +9,7 @@ on:
       - pyproject.toml
       - uv.lock
       - src/main.py
+      - src/assets/**
   workflow_dispatch:
 
 permissions:

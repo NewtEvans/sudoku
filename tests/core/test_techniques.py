@@ -8,11 +8,21 @@ from puzzles import HARD, PUZZLE, SOLUTION
 from sudoku.core import generator
 from sudoku.core.board import CELLS, SIZE, Board
 from sudoku.core.solver import count_solutions, solve
-from sudoku.core.techniques import Technique, _Grid, hardest_technique
+from sudoku.core.techniques import Grid, Technique, hardest_technique
 
-# One puzzle for each technique that it can not be solved without.
+# One puzzle for each technique that it can not be solved without. Those for LINE_PLACE,
+# TRIPLE and X_WING come from the public domain bank of Sudoku Exchange.
 NEEDS = {
-    Technique.ONLY_PLACE: (
+    Technique.LINE_PLACE: (
+        "002806100000090000300000007003000200600704008820000045000010000140080063030050080"
+    ),
+    Technique.TRIPLE: (
+        "013090460800000005000040000200000001970010043060705090089403710000000000000678000"
+    ),
+    Technique.X_WING: (
+        "970306042805000109000050000207000304010020080400738001000905000000000000100847003"
+    ),
+    Technique.BOX_PLACE: (
         "001800002050000091000014050807600000046200085000000040900471006072008100410002000"
     ),
     Technique.ONLY_DIGIT: (
@@ -27,15 +37,15 @@ NEEDS = {
 }
 
 
-def grid_with(options: dict[int, set[int]]) -> _Grid:
+def grid_with(options: dict[int, set[int]]) -> Grid:
     """An empty grid, but with only these digits possible in some cells (0-80)."""
-    grid = _Grid(Board.from_string("0" * CELLS))
+    grid = Grid(Board.from_string("0" * CELLS))
     for index, digits in options.items():
         grid.options[index] = sum(1 << digit for digit in digits)
     return grid
 
 
-def options(grid: _Grid, index: int) -> set[int]:
+def options(grid: Grid, index: int) -> set[int]:
     return {digit for digit in range(1, SIZE + 1) if grid.options[index] >> digit & 1}
 
 
@@ -45,10 +55,10 @@ class TestHardestTechnique:
         assert hardest_technique(Board.from_string(NEEDS[technique])) == technique
 
     def test_well_known_puzzle_is_easy(self) -> None:
-        assert hardest_technique(Board.from_string(PUZZLE)) == Technique.ONLY_PLACE
+        assert hardest_technique(Board.from_string(PUZZLE)) == Technique.BOX_PLACE
 
     def test_full_board_needs_nothing_harder(self) -> None:
-        assert hardest_technique(Board.from_string(SOLUTION)) == Technique.ONLY_PLACE
+        assert hardest_technique(Board.from_string(SOLUTION)) == Technique.BOX_PLACE
 
     @pytest.mark.parametrize(
         "text",
@@ -62,6 +72,11 @@ class TestHardestTechnique:
     def test_none_when_the_techniques_are_not_enough(self, text: str) -> None:
         assert hardest_technique(Board.from_string(text)) is None
 
+    def test_none_when_the_limit_is_too_low(self) -> None:
+        board = Board.from_string(NEEDS[Technique.PAIR])
+        assert hardest_technique(board, limit=Technique.LOCKED) is None
+        assert hardest_technique(board, limit=Technique.PAIR) == Technique.PAIR
+
     def test_does_not_change_the_input(self) -> None:
         board = Board.from_string(PUZZLE)
         hardest_technique(board)
@@ -69,12 +84,19 @@ class TestHardestTechnique:
 
 
 class TestTechniques:
-    def test_only_place(self) -> None:
+    def test_only_place_in_a_line(self) -> None:
         # No other cell of the first row can have a 5.
         grid = grid_with({index: {1, 2, 3, 4, 6, 7, 8, 9} for index in range(1, SIZE)})
-        assert grid.apply(Technique.ONLY_PLACE)
+        assert not grid.apply(Technique.BOX_PLACE)
+        assert grid.apply(Technique.LINE_PLACE)
         assert options(grid, 0) == set()  # Filled.
         assert 5 not in options(grid, 9)
+
+    def test_only_place_in_a_box(self) -> None:
+        others = (1, 2, 9, 10, 11, 18, 19, 20)
+        grid = grid_with({index: {1, 2, 3, 4, 6, 7, 8, 9} for index in others})
+        assert grid.apply(Technique.BOX_PLACE)
+        assert options(grid, 0) == set()
 
     def test_only_digit(self) -> None:
         grid = grid_with({40: {7}})
@@ -109,6 +131,33 @@ class TestTechniques:
         assert grid.apply(Technique.PAIR)
         assert options(grid, 0) == options(grid, 5) == {4, 6}
 
+    def test_three_cells_with_the_same_three_digits(self) -> None:
+        # No cell has to have all three.
+        grid = grid_with({0: {4, 6}, 4: {6, 8}, 8: {4, 8}})
+        assert not grid.apply(Technique.PAIR)
+        assert grid.apply(Technique.TRIPLE)
+        assert options(grid, 0) == {4, 6}
+        assert all(options(grid, index).isdisjoint({4, 6, 8}) for index in (1, 2, 3, 5, 6, 7))
+
+    def test_three_digits_with_the_same_three_cells(self) -> None:
+        # In the first row, 4, 6 and 8 fit only in cells 0, 4 and 8.
+        grid = grid_with({index: {1, 2, 3, 5, 7, 9} for index in (1, 2, 3, 5, 6, 7)})
+        assert grid.apply(Technique.TRIPLE)
+        assert all(options(grid, index) == {4, 6, 8} for index in (0, 4, 8))
+
+    @pytest.mark.parametrize("turned", [False, True], ids=["rows", "columns"])
+    def test_x_wing(self, turned: bool) -> None:
+        def at(row: int, col: int) -> int:
+            return col * SIZE + row if turned else row * SIZE + col
+
+        # In two rows, 5 fits only in the same two columns.
+        no_five = {1, 2, 3, 4, 6, 7, 8, 9}
+        grid = grid_with({at(row, col): no_five for row in (0, 4) for col in range(9) if col % 7})
+        assert grid.apply(Technique.X_WING)
+        for row in range(SIZE):
+            assert all((5 in options(grid, at(row, col))) == (row in (0, 4)) for col in (0, 7))
+            assert row in (0, 4) or 5 in options(grid, at(row, 1))
+
     @pytest.mark.parametrize("technique", Technique)
     def test_reports_when_it_does_not_help(self, technique: Technique) -> None:
         assert not grid_with({}).apply(technique)
@@ -125,7 +174,7 @@ class TestTechniques:
                 chars[index] = digit
         board = Board.from_string("".join(chars))
         assert solve(board) is not None
-        grid = _Grid(board)
+        grid = Grid(board)
         while any(grid.apply(technique) for technique in Technique):
             for index, digit in enumerate(solution):
                 assert not grid.options[index] or int(digit) in options(grid, index)

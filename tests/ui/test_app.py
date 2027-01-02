@@ -407,6 +407,12 @@ class TestNewGame:
         assert screen.text(0, 2) == ""
         assert screen.find("status").value == "Hard \u00b7 Mistakes: 0"
 
+    def test_every_difficulty_is_offered(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        labels = [screen.find(f"choose-{name}").content for name in ("easy", "medium", "hard")]
+        assert labels == ["Easy", "Medium", "Hard"]
+        assert screen.find("choose-expert").content == "Expert"
+
     def test_cancel_keeps_the_game(self, screen: Screen, new_games: list[Difficulty]) -> None:
         screen.tap("digit-4")
         screen.tap("cell-0-2")

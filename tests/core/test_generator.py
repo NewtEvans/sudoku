@@ -6,7 +6,9 @@ import pytest
 
 from sudoku.core import generator
 from sudoku.core.board import Board
+from sudoku.core.expert import PUZZLES
 from sudoku.core.generator import Difficulty, generate
+from sudoku.core.rating import rate
 from sudoku.core.solver import count_solutions
 from sudoku.core.techniques import Technique, hardest_technique
 
@@ -19,9 +21,10 @@ def count_givens(board: Board) -> int:
 @pytest.mark.parametrize(
     ("difficulty", "needs"),
     [
-        (Difficulty.EASY, {Technique.ONLY_PLACE}),
+        (Difficulty.EASY, {Technique.BOX_PLACE, Technique.LINE_PLACE}),
         (Difficulty.MEDIUM, {Technique.ONLY_DIGIT}),
         (Difficulty.HARD, {Technique.LOCKED, Technique.PAIR}),
+        (Difficulty.EXPERT, {Technique.TRIPLE, Technique.X_WING}),
     ],
 )
 def test_puzzle_matches_its_difficulty(
@@ -30,18 +33,45 @@ def test_puzzle_matches_its_difficulty(
     board = generate(difficulty, Random(seed))
     assert hardest_technique(board) in needs
     assert count_solutions(board) == 1
+    assert count_givens(board) <= 32
+    # Symmetric around the center.
+    empty = [char == "0" for char in board.to_string()]
+    assert empty == empty[::-1]
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_number_of_clues(seed: int) -> None:
-    assert count_givens(generate(Difficulty.EASY, Random(seed))) == 40
-    assert count_givens(generate(Difficulty.MEDIUM, Random(seed))) <= 34
-    assert count_givens(generate(Difficulty.HARD, Random(seed))) <= 28
+def test_easy_has_more_ways_to_go_on_than_medium(seed: int) -> None:
+    easy = rate(generate(Difficulty.EASY, Random(seed)))
+    medium = rate(generate(Difficulty.MEDIUM, Random(seed)))
+    assert easy is not None and medium is not None
+    assert easy.ways >= 10 > 8 >= medium.ways
 
 
-def test_same_seed_gives_the_same_puzzle() -> None:
-    first = generate(Difficulty.EASY, Random(7))
-    second = generate(Difficulty.EASY, Random(7))
+@pytest.mark.parametrize("seed", range(30))
+@pytest.mark.parametrize("difficulty", [Difficulty.HARD, Difficulty.EXPERT])
+def test_hard_techniques_are_needed_more_than_once(difficulty: Difficulty, seed: int) -> None:
+    rating = rate(generate(difficulty, Random(seed)))
+    assert rating is not None
+    assert rating.hard_steps >= 2
+
+
+def test_every_stored_puzzle_is_an_expert_one() -> None:
+    assert len(set(PUZZLES)) == len(PUZZLES) >= 100
+    for puzzle in PUZZLES:
+        assert hardest_technique(Board.from_string(puzzle)) in (Technique.TRIPLE, Technique.X_WING)
+
+
+def test_a_stored_puzzle_looks_different_every_time() -> None:
+    boards = [generator._vary(PUZZLES[0], Random(seed)) for seed in range(50)]
+    assert len({board.to_string() for board in boards}) == 50
+    expected = hardest_technique(Board.from_string(PUZZLES[0]))
+    assert {hardest_technique(board) for board in boards} == {expected}
+
+
+@pytest.mark.parametrize("difficulty", Difficulty)
+def test_same_seed_gives_the_same_puzzle(difficulty: Difficulty) -> None:
+    first = generate(difficulty, Random(7))
+    second = generate(difficulty, Random(7))
     assert first.to_string() == second.to_string()
 
 
@@ -65,8 +95,8 @@ def test_starts_again_when_the_target_is_out_of_reach(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(generator, "_remove_clues", fail_twice)
     board = generate(Difficulty.EASY, Random(1))
-    assert count_givens(board) == 40
-    assert len(set(grids)) == 3  # Each attempt used a new full grid.
+    assert hardest_technique(board) is not None
+    assert len(set(grids)) == len(grids) >= 3  # Each attempt used a new full grid.
 
 
 def test_remove_clues_reports_an_unreachable_target() -> None:

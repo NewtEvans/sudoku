@@ -11,7 +11,17 @@ from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
 from sudoku.core.save import to_text
-from sudoku.ui.settings import Store, load_game, load_theme, save_game, save_theme
+from sudoku.ui.settings import (
+    CELL_FIRST,
+    CONTROLS,
+    Store,
+    load_controls,
+    load_game,
+    load_theme,
+    save_controls,
+    save_game,
+    save_theme,
+)
 from sudoku.ui.style import THEMES, CellLook, Palette, cell_looks
 
 _MARGIN = 12  # Around the whole screen.
@@ -46,8 +56,10 @@ async def main(page: ft.Page) -> None:
     page.window.min_width, page.window.min_height = 340, 600
     store = ft.SharedPreferences()
     # Loaded before anything is drawn, so that the default colors do not flash.
-    theme, saved = await asyncio.gather(load_theme(store), load_game(store))
-    app = SudokuApp(page, store, theme, saved)
+    theme, controls, saved = await asyncio.gather(
+        load_theme(store), load_controls(store), load_game(store)
+    )
+    app = SudokuApp(page, store, theme, controls, saved)
     page.run_task(app.run_clock)
 
 
@@ -57,7 +69,12 @@ def run() -> None:
 
 class SudokuApp:
     def __init__(
-        self, page: ft.Page, store: Store, theme: str, saved: tuple[Game, Difficulty] | None
+        self,
+        page: ft.Page,
+        store: Store,
+        theme: str,
+        controls: str,
+        saved: tuple[Game, Difficulty] | None,
     ) -> None:
         """Offer to go on with the saved game. Start one if there is none or it is finished."""
         self.page = page
@@ -66,7 +83,7 @@ class SudokuApp:
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
         self._win_shown = False
-        self._noting = False  # Taps write notes instead of digits.
+        self._noting = False  # The player writes notes instead of digits.
         self._store = store
         self._unsaved: str | None = None  # The latest game that waits to be stored.
         self._saving = False
@@ -77,6 +94,7 @@ class SudokuApp:
         self._closed = False
         self._counted_at = monotonic()  # Up to when the time has been added to the game.
         self._theme = theme  # A key of THEMES.
+        self._controls = controls  # A key of CONTROLS.
         self._finished: tuple[Cell, float] | None = None  # Where and when a digit was finished.
         self._erased: tuple[Cell, float] | None = None  # Where and when a mistake was erased.
 
@@ -237,7 +255,7 @@ class SudokuApp:
             key=f"cell-{row}-{col}",
             content=self._digits[row, col],
             alignment=ft.Alignment.CENTER,
-            on_click=lambda _: self._tap(row, col),
+            on_click=lambda _: self._press_cell(row, col),
         )
 
     def _build_digit(self, digit: int) -> ft.Container:
@@ -247,7 +265,7 @@ class SudokuApp:
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         )
-        return _button(f"digit-{digit}", content, lambda: self._pick(digit), expand=True)
+        return _button(f"digit-{digit}", content, lambda: self._press_digit(digit), expand=True)
 
     def _build_box(self, top: int, left: int) -> ft.Container:
         return ft.Container(
@@ -449,6 +467,35 @@ class SudokuApp:
         finally:
             self._saving = False
 
+    def _press_cell(self, row: int, col: int) -> None:
+        if self._controls == CELL_FIRST:
+            if not self.game.is_won:
+                self._go_to(row, col)
+        else:
+            self._tap(row, col)
+
+    def _press_digit(self, digit: int, keep_cell: bool = False) -> None:
+        if self._controls == CELL_FIRST:
+            self._enter(digit)
+        else:
+            self._pick(digit, keep_cell)
+
+    def _enter(self, digit: int) -> None:
+        """Play a digit in the current cell."""
+        if self._busy or self.game.is_won:
+            return
+        self._set_visible(True)  # Also counts the time: this may be the last digit.
+        if self.game.selected is None:
+            return
+        self._erased = None
+        if self._noting:
+            self.game.enter_note(digit)
+        else:
+            self.game.enter(digit)
+        self._changed()
+        if self.game.is_won:
+            self._show_win()
+
     def _tap(self, row: int, col: int) -> None:
         if self._busy or self.game.is_won:
             return
@@ -506,10 +553,18 @@ class SudokuApp:
         self._erased = (cell, monotonic()) if wrong else None
 
     def _move(self, rows: int, cols: int) -> None:
-        if not self._busy:
-            self._set_visible(True)
-            self.game.select(*self._neighbor(rows, cols))
-            self._refresh()
+        self._go_to(*self._neighbor(rows, cols))
+
+    def _go_to(self, row: int, col: int) -> None:
+        """Make a cell the current one without playing in it."""
+        if self._busy:
+            return
+        self._set_visible(True)
+        if self._controls == CELL_FIRST:
+            self.game.choose(row, col)
+        else:
+            self.game.select(row, col)
+        self._refresh()
 
     def _on_key(self, event: ft.KeyboardEvent) -> None:
         if self._dialog is not None or event.ctrl or event.meta or event.alt:
@@ -518,7 +573,7 @@ class SudokuApp:
         if key in _ARROWS:
             self._move(*_ARROWS[key])
         elif key in ("Enter", " "):
-            if self.game.selected is not None:
+            if self._controls != CELL_FIRST and self.game.selected is not None:
                 self._tap(*self.game.selected)
         elif key in ("0", "Backspace", "Delete"):
             self._erase()
@@ -529,7 +584,7 @@ class SudokuApp:
         elif key == "S":
             self._ask_settings()
         elif len(key) == 1 and key in "123456789":
-            self._pick(int(key), keep_cell=True)  # Enter plays in the current cell.
+            self._press_digit(int(key), keep_cell=True)  # Enter plays in the current cell.
 
     def _neighbor(self, rows: int, cols: int) -> Cell:
         if self.game.position is None:
@@ -550,11 +605,24 @@ class SudokuApp:
             menu_width=240,
             options=[ft.DropdownOption(key=key, text=t.name) for key, t in THEMES.items()],
         )
+        controls = ft.Dropdown(
+            key="controls",
+            label="Controls",
+            value=self._controls,
+            width=240,
+            menu_width=240,
+            options=[ft.DropdownOption(key=key, text=name) for key, name in CONTROLS.items()],
+        )
         close = ft.TextButton(
             "Close", key="close", height=44, on_click=lambda _: self._close_dialog()
         )
         dialog = self._open_dialog(
-            "Settings", [ft.Container(theme, padding=ft.Padding.only(top=6)), close]
+            "Settings",
+            [
+                ft.Container(dropdown, padding=ft.Padding.only(top=6))
+                for dropdown in (theme, controls)
+            ]
+            + [close],
         )
 
         def paint() -> None:
@@ -563,17 +631,23 @@ class SudokuApp:
             dialog.shape = _dialog_shape(palette)
             dialog.title.color = palette.ink
             _paint_dropdown(theme, palette)
+            _paint_dropdown(controls, palette)
             for option in theme.options:
                 option.leading_icon = _sample(THEMES[option.key].palette)
             close.style = ft.ButtonStyle(color=palette.ink)
 
-        def change() -> None:
+        def change_theme() -> None:
             self._theme = theme.value
             paint()
             self._refresh()
             self.page.run_task(save_theme, self._store, self._theme)
 
-        theme.on_select = lambda _: change()
+        def change_controls() -> None:
+            self._controls = controls.value
+            self.page.run_task(save_controls, self._store, self._controls)
+
+        theme.on_select = lambda _: change_theme()
+        controls.on_select = lambda _: change_controls()
         paint()
         self.page.update()
 

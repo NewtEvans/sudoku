@@ -1,7 +1,8 @@
-"""What is kept between runs: the theme and the game in progress."""
+"""What is kept between runs: the settings and the game in progress."""
 
 import asyncio
 import logging
+from collections.abc import Container
 from typing import Any, Protocol
 
 from sudoku.core.game import Game
@@ -11,10 +12,16 @@ from sudoku.ui.style import THEMES
 
 # Apps started with `flet run` share one store, so the keys name this one.
 _THEME_KEY = "sudoku.theme"
+_CONTROLS_KEY = "sudoku.controls"
 _GAME_KEY = "sudoku.game"
 _LOAD_TIMEOUT = 3  # Seconds. Nothing is drawn until everything is loaded.
 _SAVE_TIMEOUT = 5  # Seconds. A browser that was closed meanwhile never answers.
 DEFAULT_THEME = "paper"
+
+# The ways to play. The keys are stored on players' devices, so never rename them.
+DIGIT_FIRST, CELL_FIRST = "digit", "cell"
+CONTROLS = {DIGIT_FIRST: "Digit first", CELL_FIRST: "Cell first"}
+DEFAULT_CONTROLS = DIGIT_FIRST
 
 
 class Store(Protocol):
@@ -27,17 +34,35 @@ class Store(Protocol):
 
 async def load_theme(store: Store) -> str:
     """Return the saved key of THEMES, or the default one if there is none that can be used."""
-    try:
-        saved = await asyncio.wait_for(store.get(_THEME_KEY), _LOAD_TIMEOUT)
-    except Exception:  # Colors are not worth failing to start.
-        logging.exception("cannot read the settings")
-        return DEFAULT_THEME
-    return saved if isinstance(saved, str) and saved in THEMES else DEFAULT_THEME
+    return await _load_choice(store, _THEME_KEY, THEMES, DEFAULT_THEME)
 
 
 async def save_theme(store: Store, theme: str) -> None:
+    await _save_choice(store, _THEME_KEY, theme)
+
+
+async def load_controls(store: Store) -> str:
+    """Return the saved key of CONTROLS, or the default one if there is none that can be used."""
+    return await _load_choice(store, _CONTROLS_KEY, CONTROLS, DEFAULT_CONTROLS)
+
+
+async def save_controls(store: Store, controls: str) -> None:
+    await _save_choice(store, _CONTROLS_KEY, controls)
+
+
+async def _load_choice(store: Store, key: str, choices: Container[str], default: str) -> str:
+    """Load one setting. Each has its own key, so a damaged one does not reset the others."""
     try:
-        await store.set(_THEME_KEY, theme)
+        saved = await asyncio.wait_for(store.get(key), _LOAD_TIMEOUT)
+    except Exception:  # Settings are not worth failing to start.
+        logging.exception("cannot read the settings")
+        return default
+    return saved if isinstance(saved, str) and saved in choices else default
+
+
+async def _save_choice(store: Store, key: str, choice: str) -> None:
+    try:
+        await store.set(key, choice)
     except Exception:
         logging.exception("cannot save the settings")
 

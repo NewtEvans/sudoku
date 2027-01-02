@@ -12,7 +12,15 @@ from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
 from sudoku.core.save import to_text
-from sudoku.ui.dialogs import SettingsDialog, limit_dialog, new_game_dialog, resume_dialog
+from sudoku.core.stats import Stats
+from sudoku.ui.dialogs import (
+    SettingsDialog,
+    limit_dialog,
+    new_game_dialog,
+    reset_dialog,
+    resume_dialog,
+    stats_dialog,
+)
 from sudoku.ui.settings import (
     CELL_FIRST,
     LIMITS,
@@ -20,10 +28,12 @@ from sudoku.ui.settings import (
     load_controls,
     load_game,
     load_limit,
+    load_stats,
     load_theme,
     save_controls,
     save_game,
     save_limit,
+    save_stats,
     save_theme,
 )
 from sudoku.ui.style import THEMES, CellLook, Palette, cell_looks
@@ -35,7 +45,7 @@ _HEADER = 52
 _MIN_BUTTON, _MAX_BUTTON = 56, 80  # The number pad.
 _PAD_ROWS = 2
 _PAD_GAP = 8
-_SWITCH = 36  # The row with the switch for notes.
+_SWITCH = 36  # The row with the statistics and the switch for notes.
 
 _THIN, _THICK = 1, 3  # Grid lines.
 _LINES = 2 * BOX * _THIN + (BOX + 1) * _THICK
@@ -60,10 +70,14 @@ async def main(page: ft.Page) -> None:
     page.window.min_width, page.window.min_height = 340, 600
     store = ft.SharedPreferences()
     # Loaded before anything is drawn, so that the default colors do not flash.
-    theme, controls, limit, saved = await asyncio.gather(
-        load_theme(store), load_controls(store), load_limit(store), load_game(store)
+    theme, controls, limit, saved, stats = await asyncio.gather(
+        load_theme(store),
+        load_controls(store),
+        load_limit(store),
+        load_game(store),
+        load_stats(store),
     )
-    app = SudokuApp(page, store, theme, controls, limit, saved)
+    app = SudokuApp(page, store, theme, controls, limit, saved, stats)
     page.run_task(app.run_clock)
 
 
@@ -87,6 +101,7 @@ class SudokuApp:
         controls: str,
         limit: str,
         saved: tuple[Game, Difficulty] | None,
+        stats: Stats | None,
     ) -> None:
         """Offer to go on with the saved game. Start one if there is none or it is over."""
         self.page = page
@@ -95,6 +110,8 @@ class SudokuApp:
         self._busy = False  # Generating a puzzle: input is ignored.
         self._dialog: ft.AlertDialog | None = None
         self._end_shown = False  # The dialog after a won or lost game.
+        self._stats = stats  # None if they could not be read. They are left alone then.
+        self._new_best = False  # The won game was the fastest one.
         self._noting = False  # The player writes notes instead of digits.
         self._store = store
         self._unsaved: str | None = None  # The latest game that waits to be stored.
@@ -127,6 +144,7 @@ class SudokuApp:
                 self._refresh()
                 self._ask_resume()
                 return
+            self._record(game)  # In case the app ended before the result was stored.
         # Not saved until the player changes something: an older game may be stored
         # that could not be read this time.
         self._start(self._difficulty, save=False)
@@ -228,6 +246,9 @@ class SudokuApp:
         self._notes_button.width, self._notes_button.height = 60, _SWITCH
         self._notes_button.alignment = ft.Alignment.CENTER_RIGHT
         self._notes_button.tooltip = "Notes"
+        self._stats_button = _button("stats", ft.Icon(ft.Icons.BAR_CHART, size=22), self._ask_stats)
+        self._stats_button.width, self._stats_button.height = 44, _SWITCH
+        self._stats_button.tooltip = "Statistics"
         digits = list(self._digit_buttons.values())
         pad = ft.Column(
             [
@@ -241,7 +262,10 @@ class SudokuApp:
             [
                 self._header,
                 self._grid,
-                ft.Row([self._notes_button], alignment=ft.MainAxisAlignment.END),
+                ft.Row(
+                    [self._stats_button, self._notes_button],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
                 pad,
             ],
             key="content",
@@ -332,7 +356,7 @@ class SudokuApp:
         self._title.color = self._time.color = self._status.color = palette.ink
         self._time.value = format_time(self.game.seconds)
         self._status.value = "Generating..." if self._busy else summary(self.game, self._difficulty)
-        for button in (self._new_game, self._gear, self._erase_button):
+        for button in (self._new_game, self._gear, self._stats_button, self._erase_button):
             _paint(button, palette, disabled=self._busy)
         self._erase_button.height = button_height
         self._paint_switch(palette)
@@ -504,7 +528,7 @@ class SudokuApp:
             self.game.enter(digit)
         self._changed()
         if self.game.is_over:
-            self._show_end()
+            self._end()
 
     def _tap(self, row: int, col: int) -> None:
         if self._busy or self.game.is_over:
@@ -524,11 +548,23 @@ class SudokuApp:
         # Timed after the redraw, because a quick second tap waits for it.
         self._finished = ((row, col), monotonic()) if self.game.selected is None else None
         if self.game.is_over:
-            self._show_end()
+            self._end()
 
     def _is_repeated(self, cell: Cell, last: tuple[Cell, float] | None) -> bool:
         """Tell whether this follows the last action in the same cell too soon to be meant."""
         return last is not None and last[0] == cell and monotonic() - last[1] < _DOUBLE_TAP
+
+    def _end(self) -> None:
+        self._new_best = self._record(self.game)
+        self._show_end()
+
+    def _record(self, game: Game) -> bool:
+        """Count a finished game. Return whether its time is a new best."""
+        if self._stats is None:
+            return False
+        new_best = self._stats.record(game, self._difficulty)
+        self.page.run_task(save_stats, self._store, self._stats.to_text())
+        return new_best
 
     def _show_end(self) -> None:
         if self._dialog is None:
@@ -655,6 +691,24 @@ class SudokuApp:
         # A first puzzle nobody has touched is not saved, and neither is its replacement.
         self._start(self._difficulty, save=self._is_stored)
 
+    # Statistics.
+
+    def _ask_stats(self) -> None:
+        if not self._busy and self._dialog is None:
+            self._open_dialog(
+                stats_dialog(self._stats, self._palette(), self._ask_reset, self._close_dialog)
+            )
+
+    def _ask_reset(self) -> None:
+        self._close_dialog()
+        self._open_dialog(reset_dialog(self._palette(), self._reset_stats, self._close_dialog))
+
+    def _reset_stats(self) -> None:
+        if self._stats is not None and self._dialog is not None:
+            self._close_dialog()
+            self._stats.reset()
+            self.page.run_task(save_stats, self._store, self._stats.to_text())
+
     # Starting a new game.
 
     def _ask_new_game(self) -> None:
@@ -665,7 +719,14 @@ class SudokuApp:
         if self._busy or self._dialog is not None:
             return
         self._open_dialog(
-            new_game_dialog(title, self.game, self._palette(), self._choose, self._close_dialog)
+            new_game_dialog(
+                title,
+                self.game,
+                self._palette(),
+                self._choose,
+                self._close_dialog,
+                self._new_best,
+            )
         )
 
     def _ask_resume(self) -> None:
@@ -716,7 +777,7 @@ class SudokuApp:
             # stays on the event loop: two threads must not redraw at the same time.
             self.game = await asyncio.to_thread(Game.new, difficulty, limit=LIMITS[self._limit])
             self._difficulty = difficulty
-            self._end_shown = self._noting = False
+            self._end_shown = self._noting = self._new_best = False
             self._is_stored, self._saved_seconds = False, 0.0
             if save:
                 self._save()

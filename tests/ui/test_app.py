@@ -14,6 +14,7 @@ from sudoku.core.board import Board
 from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.save import from_text
+from sudoku.core.stats import Results, Stats
 from sudoku.ui import app as app_module
 from sudoku.ui.app import SudokuApp, format_time
 from sudoku.ui.settings import DEFAULT_CONTROLS, DEFAULT_LIMIT, DEFAULT_THEME
@@ -77,14 +78,17 @@ class Screen:
         saved: tuple[Game, Difficulty] | None = None,
         controls: str = DEFAULT_CONTROLS,
         limit: str = DEFAULT_LIMIT,
+        stats: Stats | None = None,
     ) -> None:
         self.page = page
         self.saved_themes: list[str] = []
         self.saved_controls: list[str] = []
         self.saved_limits: list[str] = []
         self.saved_games: list[str] = []
+        self.saved_stats: list[str] = []
         store = SimpleNamespace(set=self._save)
-        self.app = SudokuApp(page, store, theme, controls, limit, saved)  # type: ignore[arg-type]
+        stats = stats or Stats()
+        self.app = SudokuApp(page, store, theme, controls, limit, saved, stats)  # type: ignore[arg-type]
 
     @classmethod
     def resumed(cls, saved: tuple[Game, Difficulty]) -> "Screen":
@@ -99,6 +103,7 @@ class Screen:
             "sudoku.controls": self.saved_controls,
             "sudoku.limit": self.saved_limits,
             "sudoku.game": self.saved_games,
+            "sudoku.stats": self.saved_stats,
         }[key].append(value)
         return True
 
@@ -382,7 +387,13 @@ class TestKeyboard:
     def test_no_button_on_the_game_screen_takes_keyboard_focus(self, screen: Screen) -> None:
         # Enter would press a focused button and play in the grid at the same time.
         # A Container without ink is not focusable; Flet buttons always are.
-        for key in ["new-game", "settings", "erase", *(f"digit-{digit}" for digit in range(1, 10))]:
+        for key in [
+            "new-game",
+            "settings",
+            "stats",
+            "erase",
+            *(f"digit-{digit}" for digit in range(1, 10)),
+        ]:
             button = screen.find(key)
             assert isinstance(button, ft.Container)
             assert not button.ink
@@ -1454,6 +1465,101 @@ class TestLimit:
         assert again.find("saved-game").value == "Easy \u00b7 Mistakes: 1/3"
 
 
+class TestStats:
+    def win(self, screen: Screen) -> None:
+        screen.tap("digit-4")
+        screen.tap("cell-0-2")
+        screen.page.run_tasks()
+
+    def easy(self, screen: Screen) -> Results:
+        return Stats.from_text(screen.saved_stats[-1]).of(Difficulty.EASY)
+
+    def test_win_is_counted_and_shown(self, almost_solved: Screen) -> None:
+        almost_solved.tap("stats")
+        assert almost_solved.find("stats-easy").value == "Won: 0 \u00b7 Lost: 0"
+        almost_solved.tap("close")
+        almost_solved.app.game.add_time(62)
+        self.win(almost_solved)
+        assert almost_solved.find("new-best").value == "New best time!"
+        almost_solved.tap("cancel")
+        almost_solved.tap("stats")
+        text = "Won: 1 \u00b7 Lost: 0\nBest: 1:02 \u00b7 Average: 1:02"
+        assert almost_solved.find("stats-easy").value == text
+        assert almost_solved.find("stats-hard").value == "Won: 0 \u00b7 Lost: 0"
+        assert self.easy(almost_solved).won == 1
+
+    def test_slower_win_is_not_a_new_best(self, almost_solved: Screen) -> None:
+        quick = Game.restore(Board.from_string(PUZZLE), SOLUTION, set(), None, 5, {})
+        assert almost_solved.app._stats is not None
+        almost_solved.app._stats.record(quick, Difficulty.EASY)
+        almost_solved.app.game.add_time(62)
+        self.win(almost_solved)
+        assert self.easy(almost_solved) == Results(won=2, seconds=67, best=5)
+        with pytest.raises(AssertionError, match="0 controls"):
+            almost_solved.find("new-best")
+
+    def test_loss_is_counted(self, new_games: list[Difficulty]) -> None:
+        screen = Screen(FakePage(), controls="cell", limit="on")
+        screen.page.run_tasks()
+        screen.tap("cell-0-2")
+        for digit in "129":
+            screen.press(digit)
+        screen.page.run_tasks()
+        assert self.easy(screen) == Results(lost=1)
+
+    def test_replaced_game_does_not_count(self, screen: Screen) -> None:
+        screen.tap("digit-4")
+        screen.tap("cell-0-2")
+        screen.tap("new-game")
+        screen.tap("choose-hard")
+        screen.page.run_tasks()
+        assert screen.saved_stats == []
+
+    def test_finished_game_counts_once_after_a_restart(self, almost_solved: Screen) -> None:
+        self.win(almost_solved)
+        saved = from_text(almost_solved.saved_games[-1])
+        counted = Stats.from_text(almost_solved.saved_stats[-1])
+        # Also when the app ended before the statistics were stored.
+        for stats in (counted, Stats()):
+            again = Screen(FakePage(), saved=saved, stats=stats)
+            again.page.run_tasks()
+            assert self.easy(again).won == 1
+
+    def test_reset_asks_first(self, almost_solved: Screen) -> None:
+        self.win(almost_solved)
+        almost_solved.tap("cancel")
+        almost_solved.tap("stats")
+        almost_solved.tap("reset-stats")
+        almost_solved.tap("cancel")
+        almost_solved.page.run_tasks()
+        assert self.easy(almost_solved).won == 1
+        almost_solved.tap("stats")
+        almost_solved.tap("reset-stats")
+        almost_solved.tap("confirm-reset")
+        almost_solved.page.run_tasks()
+        assert almost_solved.page.dialogs == []
+        assert self.easy(almost_solved) == Results()
+
+    def test_unreadable_ones_are_left_alone(self, almost_solved: Screen) -> None:
+        almost_solved.app._stats = None
+        self.win(almost_solved)
+        almost_solved.tap("cancel")
+        almost_solved.tap("stats")
+        assert "could not be loaded" in almost_solved.find("stats-problem").value
+        assert almost_solved.saved_stats == []
+
+    @pytest.mark.parametrize("theme", THEMES)
+    def test_dialog_has_the_colors_of_the_theme(
+        self, new_games: list[Difficulty], theme: str
+    ) -> None:
+        screen = Screen(FakePage(), theme)
+        screen.page.run_tasks()
+        screen.tap("stats")
+        palette = THEMES[theme].palette
+        assert screen.page.dialogs[0].bgcolor == palette.page
+        assert screen.find("stats-easy").color == palette.ink
+
+
 class TestRestart:
     """The whole way through main(), with a store that outlives the app."""
 
@@ -1504,9 +1610,19 @@ class TestRestart:
         assert self.settings(again) == ("night", "cell", True)
         assert again.find("status").value.endswith("0/3")
 
+    def test_statistics_are_kept(self, stored: dict[str, Any]) -> None:
+        stats = Stats()
+        won = Game.restore(Board.from_string(PUZZLE), SOLUTION, set(), None, 5, {})
+        stats.record(won, Difficulty.EASY)
+        stored["sudoku.stats"] = stats.to_text()
+        screen = self.start()
+        screen.tap("stats")
+        assert screen.find("stats-easy").value.startswith("Won: 1")
+
     @pytest.mark.parametrize(
         ("damaged", "expected"),
         [
+            ("sudoku.stats", ("night", "cell", True)),
             ("sudoku.theme", ("paper", "cell", True)),
             ("sudoku.controls", ("night", "digit", True)),
             ("sudoku.limit", ("night", "cell", False)),
@@ -1516,6 +1632,7 @@ class TestRestart:
         self, stored: dict[str, Any], damaged: str, expected: tuple[str, str, bool]
     ) -> None:
         self.change_all()
+        stored["sudoku.stats"] = Stats().to_text()
         assert damaged in stored
         stored[damaged] = 5
         assert self.settings(self.start()) == expected

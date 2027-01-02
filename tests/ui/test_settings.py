@@ -11,6 +11,7 @@ from sudoku.core.board import Board
 from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.save import to_text
+from sudoku.core.stats import Stats
 from sudoku.ui import settings
 from sudoku.ui.settings import (
     CONTROLS,
@@ -18,10 +19,12 @@ from sudoku.ui.settings import (
     load_controls,
     load_game,
     load_limit,
+    load_stats,
     load_theme,
     save_controls,
     save_game,
     save_limit,
+    save_stats,
     save_theme,
 )
 from sudoku.ui.style import THEMES
@@ -161,7 +164,8 @@ def test_game_and_settings_do_not_share_a_key() -> None:
     asyncio.run(save_controls(store, "cell"))
     asyncio.run(save_limit(store, "on"))
     asyncio.run(save_game(store, ""))
-    assert len(store.keys) == 4
+    asyncio.run(save_stats(store, ""))
+    assert len(store.keys) == 5
 
 
 @pytest.mark.parametrize("saved", [None, "", "{}", "ocean", 5, ["{}"]])
@@ -186,3 +190,28 @@ def test_save_that_is_never_answered_ends(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(settings, "_SAVE_TIMEOUT", 0.01, raising=False)
     asyncio.run(save())
+
+
+def test_saved_statistics_are_loaded_again() -> None:
+    stats, store = Stats(), FakeStore()
+    lost = Game(Board.from_string(PUZZLE), 1)
+    lost.select(0, 2)
+    lost.enter(1)
+    stats.record(lost, Difficulty.HARD)
+    asyncio.run(save_stats(store, stats.to_text()))
+    loaded = asyncio.run(load_stats(store))
+    assert loaded is not None
+    assert loaded.of(Difficulty.HARD).lost == 1
+
+
+@pytest.mark.parametrize("saved", [None, "", "{}", 5, ["{}"]])
+def test_first_start_or_damaged_statistics_give_empty_ones(saved: Any) -> None:
+    loaded = asyncio.run(load_stats(FakeStore(saved)))
+    assert loaded is not None
+    assert loaded.to_text() == Stats().to_text()
+
+
+def test_unreadable_statistics_are_not_empty_ones() -> None:
+    # Empty ones would later replace those that could not be read.
+    assert asyncio.run(load_stats(BrokenStore())) is None
+    asyncio.run(save_stats(BrokenStore(), ""))

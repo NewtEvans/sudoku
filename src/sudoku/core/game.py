@@ -14,7 +14,11 @@ _MAX_SECONDS = 10**9  # About 30 years. More can only be a damaged save.
 
 
 class Game:
-    """A puzzle being played digit first: pick a digit, then tap the cells it goes to."""
+    """A puzzle being played.
+
+    Digit first: pick() a digit, then tap() or note() the cells it goes to.
+    Cell first: choose() a cell, then enter() or enter_note() the digits for it.
+    """
 
     def __init__(self, board: Board) -> None:
         """Start with a puzzle that has one solution, the one the player must find."""
@@ -106,7 +110,10 @@ class Game:
 
     @property
     def picked(self) -> int | None:
-        """The digit to place next, or None at the start."""
+        """The digit to place next, or None at the start.
+
+        When playing cell first, the digit that was entered or chosen last, if any.
+        """
         return self._picked
 
     @property
@@ -178,8 +185,7 @@ class Game:
         Leaves the current cell. With keep_cell, an empty cell or a mistake stays
         current, so that the digit can be played there.
         """
-        if not 1 <= digit <= SIZE:
-            raise ValueError(f"digit must be 1-{SIZE}, got {digit}")
+        _check(digit)
         self._picked = digit
         self._clashes = frozenset()
         if self._selected is not None:
@@ -209,15 +215,8 @@ class Game:
         elif value != EMPTY and not was_selected:
             return
         elif self._picked is not None and self.remaining(self._picked) > 0:
-            self._board.set(row, col, self._picked)
-            if self.is_wrong(row, col):
-                self._mistakes.add(((row, col), self._picked))
-                return
-            self._notes.pop((row, col), None)
-            finished = self.remaining(self._picked) == 0
-            for cell in list(self._notes) if finished else peers(row, col):
-                self._remove_note(cell, self._picked)
-            if finished:
+            self._place((row, col), self._picked)
+            if self.remaining(self._picked) == 0:
                 self._pick_next(self._picked)
 
     def note(self, row: int, col: int) -> None:
@@ -232,16 +231,66 @@ class Game:
             self._picked = self._board.get(row, col)
         elif self._board.get(row, col) != EMPTY or self._picked is None:
             return
-        elif self._picked in self.notes(row, col):
-            self._remove_note((row, col), self._picked)
         else:
-            self._clashes = frozenset(
-                cell
-                for cell in peers(row, col)
-                if self._board.get(*cell) == self._picked and self._is_right(*cell)
-            )
-            if not self._clashes:
-                self._notes.setdefault((row, col), set()).add(self._picked)
+            self._toggle_note((row, col), self._picked)
+
+    def choose(self, row: int, col: int) -> None:
+        """Move to a cell to enter digits there. Never changes the cell.
+
+        A correct digit is picked, so that its other copies can be shown.
+        """
+        self.select(row, col)
+        self._picked = self._board.get(row, col) if self._is_right(row, col) else None
+
+    def enter(self, digit: int) -> None:
+        """Place a digit in the current cell and stay there.
+
+        Does nothing without a current cell, in one with a correct digit,
+        and with a digit that has no cells left to fill.
+        """
+        _check(digit)
+        cell = self._selected
+        if cell is None or self._is_right(*cell) or self.remaining(digit) == 0:
+            return
+        self._clashes = frozenset()
+        self._picked = digit
+        self._place(cell, digit)
+
+    def enter_note(self, digit: int) -> None:
+        """Add a digit to the notes of the current cell, or remove it.
+
+        Does nothing unless the cell is empty. Refuses the same digits as note().
+        """
+        _check(digit)
+        cell = self._selected
+        if cell is None or self._board.get(*cell) != EMPTY:
+            return
+        self._clashes = frozenset()
+        self._picked = digit
+        self._toggle_note(cell, digit)
+
+    def _place(self, cell: Cell, digit: int) -> None:
+        """Write a digit. A mistake is counted, a correct digit clears the notes it settles."""
+        self._board.set(*cell, digit)
+        if self.is_wrong(*cell):
+            self._mistakes.add((cell, digit))
+            return
+        self._notes.pop(cell, None)
+        finished = self.remaining(digit) == 0
+        for other in list(self._notes) if finished else peers(*cell):
+            self._remove_note(other, digit)
+
+    def _toggle_note(self, cell: Cell, digit: int) -> None:
+        if digit in self.notes(*cell):
+            self._remove_note(cell, digit)
+            return
+        self._clashes = frozenset(
+            other
+            for other in peers(*cell)
+            if self._board.get(*other) == digit and self._is_right(*other)
+        )
+        if not self._clashes:
+            self._notes.setdefault(cell, set()).add(digit)
 
     def _remove_note(self, cell: Cell, digit: int) -> None:
         digits = self._notes.get(cell, set())
@@ -265,3 +314,8 @@ class Game:
             self._board.set(*self._selected, EMPTY)
         elif self._board.get(*self._selected) == EMPTY:
             self._notes.pop(self._selected, None)
+
+
+def _check(digit: int) -> None:
+    if not 1 <= digit <= SIZE:
+        raise ValueError(f"digit must be 1-{SIZE}, got {digit}")

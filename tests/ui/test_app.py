@@ -16,7 +16,7 @@ from sudoku.core.generator import Difficulty
 from sudoku.core.save import from_text
 from sudoku.ui import app as app_module
 from sudoku.ui.app import SudokuApp, format_time
-from sudoku.ui.settings import DEFAULT_THEME
+from sudoku.ui.settings import DEFAULT_CONTROLS, DEFAULT_THEME
 from sudoku.ui.style import PAPER, THEMES
 
 ALMOST_SOLVED = SOLUTION[:2] + "0" + SOLUTION[3:]  # (0, 2) needs a 4.
@@ -75,12 +75,14 @@ class Screen:
         page: FakePage,
         theme: str = DEFAULT_THEME,
         saved: tuple[Game, Difficulty] | None = None,
+        controls: str = DEFAULT_CONTROLS,
     ) -> None:
         self.page = page
         self.saved_themes: list[str] = []
+        self.saved_controls: list[str] = []
         self.saved_games: list[str] = []
         store = SimpleNamespace(set=self._save)
-        self.app = SudokuApp(page, store, theme, saved)  # type: ignore[arg-type]
+        self.app = SudokuApp(page, store, theme, controls, saved)  # type: ignore[arg-type]
 
     @classmethod
     def resumed(cls, saved: tuple[Game, Difficulty]) -> "Screen":
@@ -90,7 +92,11 @@ class Screen:
         return screen
 
     async def _save(self, key: str, value: Any) -> bool:
-        {"sudoku.theme": self.saved_themes, "sudoku.game": self.saved_games}[key].append(value)
+        {
+            "sudoku.theme": self.saved_themes,
+            "sudoku.controls": self.saved_controls,
+            "sudoku.game": self.saved_games,
+        }[key].append(value)
         return True
 
     def find(self, key: str) -> Any:
@@ -108,6 +114,13 @@ class Screen:
         """Pick a theme while the settings are open, like Flet does it."""
         self.find("theme").value = theme
         self.find("theme").on_select(None)
+
+    def switch_controls(self, controls: str) -> None:
+        """Change the way to play in the settings."""
+        self.tap("settings")
+        self.find("controls").value = controls
+        self.find("controls").on_select(None)
+        self.tap("close")
 
     def press(self, key: str, ctrl: bool = False) -> None:
         event = SimpleNamespace(key=key, ctrl=ctrl, alt=False, meta=False, shift=False)
@@ -1104,3 +1117,141 @@ class TestNotes:
             screen.press("Arrow Right")
         screen.tap("erase")
         assert self.shown(screen, 0, 5) == ""
+
+
+class TestCellFirst:
+    @pytest.fixture
+    def screen(self, screen: Screen) -> Screen:
+        screen.switch_controls("cell")
+        return screen
+
+    def notes(self, screen: Screen) -> str:
+        return screen.find("cell-0-2").content.label
+
+    def test_settings_offer_both_ways_and_start_with_digit_first(
+        self, new_games: list[Difficulty]
+    ) -> None:
+        screen = Screen(FakePage())
+        screen.page.run_tasks()
+        screen.tap("settings")
+        controls = screen.find("controls")
+        assert controls.value == "digit"
+        assert [(o.key, o.text) for o in controls.options] == [
+            ("digit", "Digit first"),
+            ("cell", "Cell first"),
+        ]
+
+    def test_digit_goes_to_the_selected_cell(self, screen: Screen) -> None:
+        screen.tap("cell-0-2")
+        screen.tap("cell-0-2")
+        assert screen.text(0, 2) == ""
+        assert screen.background("cell-0-2") == PAPER.selected
+        assert screen.background("cell-0-3") == PAPER.peer
+        screen.tap("digit-1")
+        assert screen.text(0, 2) == "1"
+        screen.tap("digit-4")
+        assert screen.text(0, 2) == "4"
+        assert screen.background("cell-0-2") == PAPER.selected
+        assert "Mistakes: 1" in screen.find("status").value
+
+    def test_digit_without_a_cell_does_nothing(self, screen: Screen) -> None:
+        screen.tap("digit-4")
+        screen.press("4")
+        screen.page.run_tasks()
+        assert screen.app.game.values == PUZZLE
+        assert screen.background("digit-4") == PAPER.cell
+        assert screen.saved_games == []
+
+    def test_looking_around_is_not_saved_but_playing_is(self, screen: Screen) -> None:
+        screen.tap("cell-0-2")
+        screen.page.run_tasks()
+        assert screen.saved_games == []
+        screen.tap("digit-4")
+        screen.page.run_tasks()
+        assert from_text(screen.saved_games[-1])[0].get(0, 2) == 4
+
+    def test_erase(self, screen: Screen) -> None:
+        screen.tap("cell-0-2")
+        screen.tap("digit-1")
+        screen.tap("erase")
+        assert screen.text(0, 2) == ""
+        screen.tap("digit-4")
+        assert screen.text(0, 2) == "4"
+
+    def test_keyboard(self, screen: Screen) -> None:
+        for _ in range(3):
+            screen.press("Arrow Right")
+        screen.press("1")
+        for key in ("Enter", " "):
+            screen.press(key)
+        assert screen.text(0, 2) == "1"
+        assert screen.background("digit-1") == PAPER.selected
+        screen.press("Numpad 4")
+        assert screen.text(0, 2) == "4"
+
+    def test_notes(self, screen: Screen) -> None:
+        screen.tap("notes")
+        screen.tap("cell-0-2")
+        screen.tap("digit-1")
+        screen.press("4")
+        assert self.notes(screen) == "Notes: 1 4"
+        screen.tap("digit-1")
+        assert self.notes(screen) == "Notes: 4"
+        assert "Mistakes: 0" in screen.find("status").value
+
+    def test_input_is_ignored_while_generating(self, screen: Screen) -> None:
+        screen.tap("new-game")
+        screen.tap("choose-easy")
+        screen.tap("cell-0-2")
+        screen.press("4")
+        assert screen.app.game.selected is None
+
+    def test_last_digit_wins_and_stops_the_time(
+        self, almost_solved: Screen, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = SimpleNamespace(now=app_module.monotonic())
+        monkeypatch.setattr(app_module, "monotonic", lambda: clock.now)
+        almost_solved.switch_controls("cell")
+        almost_solved.tap("cell-0-2")
+        before = almost_solved.app.game.seconds
+        clock.now += 5
+        almost_solved.tap("digit-4")
+        assert almost_solved.page.dialogs[0].title.value == "Solved!"
+        assert almost_solved.app.game.seconds == pytest.approx(before + 5)
+        almost_solved.tap("cancel")
+        clock.now += 5
+        almost_solved.tap("cell-0-0")
+        almost_solved.press("4")
+        assert almost_solved.page.dialogs == []
+        assert almost_solved.app.game.seconds == pytest.approx(before + 5)
+
+    def test_changes_during_a_game_keep_everything(
+        self, screen: Screen, new_games: list[Difficulty]
+    ) -> None:
+        screen.tap("cell-0-2")
+        screen.tap("digit-1")
+        game = screen.app.game
+        screen.switch_controls("digit")
+        assert screen.app.game is game
+        assert (screen.text(0, 2), game.mistakes, game.selected) == ("1", 1, (0, 2))
+        screen.tap("digit-4")
+        assert screen.text(0, 2) == "1"  # Digit first: it is only picked.
+        screen.tap("cell-1-7")
+        assert screen.text(1, 7) == "4"
+        assert new_games == [Difficulty.EASY]
+
+    def test_every_change_is_saved_apart_from_the_theme(self, screen: Screen) -> None:
+        screen.switch_controls("digit")
+        screen.page.run_tasks()
+        assert screen.saved_controls == ["cell", "digit"]
+        assert screen.saved_themes == []
+
+    def test_starts_with_the_saved_settings(self, new_games: list[Difficulty]) -> None:
+        screen = Screen(FakePage(), "night", controls="cell")
+        screen.page.run_tasks()
+        screen.tap("settings")
+        assert (screen.find("theme").value, screen.find("controls").value) == ("night", "cell")
+        screen.tap("close")
+        screen.tap("cell-0-2")
+        screen.tap("digit-4")
+        assert screen.text(0, 2) == "4"

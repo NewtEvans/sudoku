@@ -499,3 +499,116 @@ class TestNotes:
         game.pick(9)
         game.tap(8, 8)
         assert game.noted == {(0, 0): {5}}
+
+
+class TestCellFirst:
+    """The other way to play: choose() a cell, then enter() digits in it."""
+
+    def test_choosing_an_empty_cell_never_writes(self, game: Game) -> None:
+        game.pick(RIGHT)
+        for _ in range(2):
+            game.choose(*CELL)
+            assert (game.selected, game.picked, game.get(*CELL)) == (CELL, None, 0)
+
+    def test_choosing_a_correct_digit_picks_it_for_highlighting(self, game: Game) -> None:
+        game.choose(0, 0)
+        assert (game.selected, game.picked) == ((0, 0), 5)
+
+    def test_choosing_a_mistake_never_replaces_it(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter(WRONG)
+        game.pick(RIGHT, keep_cell=True)
+        game.choose(*CELL)
+        assert (game.get(*CELL), game.picked) == (WRONG, None)
+
+    def test_entered_digit_goes_to_the_chosen_cell_which_stays(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter(RIGHT)
+        assert (game.get(*CELL), game.selected, game.picked) == (RIGHT, CELL, RIGHT)
+        assert game.mistakes == 0
+
+    @pytest.mark.parametrize("action", ["enter", "enter_note"])
+    def test_nothing_happens_without_a_cell(self, game: Game, action: str) -> None:
+        before = game.values
+        getattr(game, action)(RIGHT)
+        assert (game.values, game.noted, game.picked) == (before, {}, None)
+
+    @pytest.mark.parametrize("action", ["enter", "enter_note"])
+    @pytest.mark.parametrize("digit", [0, 10])
+    def test_rejects_an_invalid_digit(self, game: Game, action: str, digit: int) -> None:
+        game.choose(*CELL)
+        with pytest.raises(ValueError, match="digit"):
+            getattr(game, action)(digit)
+
+    def test_mistake_can_be_replaced_or_erased(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter(WRONG)
+        game.enter(WRONG)
+        assert (game.get(*CELL), game.mistakes) == (WRONG, 1)
+        game.erase()
+        assert game.get(*CELL) == 0
+        game.enter(WRONG)
+        game.enter(RIGHT)
+        assert (game.get(*CELL), game.mistakes) == (RIGHT, 1)
+
+    @pytest.mark.parametrize("action", ["enter", "enter_note"])
+    def test_correct_digits_are_locked(self, game: Game, action: str) -> None:
+        game.choose(*CELL)
+        game.enter(RIGHT)
+        for cell, digit in ((CELL, RIGHT), ((0, 0), 5)):
+            game.choose(*cell)
+            getattr(game, action)(WRONG)
+            assert (game.get(*cell), game.picked) == (digit, digit)
+        assert (game.mistakes, game.noted) == (0, {})
+
+    def test_note_is_added_and_removed(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter_note(RIGHT)
+        game.enter_note(WRONG)
+        assert (game.notes(*CELL), game.selected) == ({RIGHT, WRONG}, CELL)
+        game.enter_note(WRONG)
+        assert game.notes(*CELL) == {RIGHT}
+        assert game.mistakes == 0
+
+    def test_impossible_note_is_refused_until_the_next_action(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter_note(7)
+        assert (game.notes(*CELL), game.clashes) == (frozenset(), {(0, 4)})
+        game.enter(RIGHT)
+        assert game.clashes == frozenset()
+
+    def test_mistake_takes_no_notes(self, game: Game) -> None:
+        game.choose(*CELL)
+        game.enter(WRONG)
+        game.enter_note(RIGHT)
+        assert game.noted == {}
+
+    def test_correct_digit_clears_the_same_note_around_it(self, game: Game) -> None:
+        game.choose(0, 3)
+        game.enter_note(RIGHT)
+        game.enter_note(2)
+        game.choose(*CELL)
+        game.enter(RIGHT)
+        assert game.notes(0, 3) == {2}
+
+    def test_finished_digit_stays_picked_and_can_not_be_entered_again(self) -> None:
+        # (0, 2) is the last 4, (0, 3) needs a 6.
+        game = Game(Board.from_string(SOLUTION[:2] + "00" + SOLUTION[4:]))
+        game.choose(0, 2)
+        game.enter(4)
+        assert (game.selected, game.picked) == ((0, 2), 4)
+        game.choose(0, 3)
+        game.enter(4)
+        assert (game.get(0, 3), game.mistakes, game.picked) == (0, 0, None)
+
+    def test_last_correct_digit_wins(self, almost_won: Game) -> None:
+        almost_won.choose(*CELL)
+        almost_won.enter(RIGHT)
+        assert almost_won.is_won
+
+    def test_ways_to_play_can_be_mixed(self, game: Game) -> None:
+        game.pick(WRONG)
+        game.tap(*CELL)
+        game.enter(RIGHT)
+        game.tap(1, 7)  # The entered digit is the picked one.
+        assert (game.get(*CELL), game.get(1, 7), game.mistakes) == (RIGHT, 4, 1)

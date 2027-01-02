@@ -177,14 +177,14 @@ class Grid:
             # Digits with no other cells than these: these cells can not have others.
             places = []
             for digit in range(1, SIZE + 1):
-                cells = {index for index in unit if self.options[index] >> digit & 1}
-                if 2 <= len(cells) <= size:
-                    places.append((1 << digit, cells))
+                found = {index for index in unit if self.options[index] >> digit & 1}
+                if 2 <= len(found) <= size:
+                    places.append((1 << digit, found))
             for group in combinations(places, size):
-                cells = set().union(*(found for _, found in group))
+                shared = set[int]().union(*(found for _, found in group))
                 others = _ALL & ~sum(bit for bit, _ in group)
-                if len(cells) == size and self._any(cells) & others:
-                    yield cells, others
+                if len(shared) == size and self._any(shared) & others:
+                    yield shared, others
 
     def _x_wing(self) -> Iterator[Step]:
         for lines, crossing in ((_ROWS, _COLS), (_COLS, _ROWS)):

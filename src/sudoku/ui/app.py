@@ -626,7 +626,7 @@ class SudokuApp:
             label=f"Limit of {MISTAKE_LIMIT} mistakes",
             value=self._limit == LIMIT_ON,
         )
-        limit_hint = ft.Text(key="limit-hint", size=13)
+        limit_hint = ft.Text("Changing it starts a new game", size=13)
         close = ft.TextButton(
             "Close", key="close", height=44, on_click=lambda _: self._close_dialog()
         )
@@ -648,11 +648,6 @@ class SudokuApp:
             _paint_dropdown(controls, palette)
             _paint_limit(limit, palette)
             limit_hint.color = palette.ink
-            limit_hint.value = (
-                "Turning it on starts a new game"
-                if self._limit == LIMIT_OFF and self.game.limit is None
-                else "Turning it off applies from the next game"
-            )
             for option in theme.options:
                 option.leading_icon = _sample(THEMES[option.key].palette)
             close.style = ft.ButtonStyle(color=palette.ink)
@@ -668,17 +663,16 @@ class SudokuApp:
             self.page.run_task(save_controls, self._store, self._controls)
 
         def change_limit() -> None:
-            if limit.value and self.game.limit is None:
-                # The current game can not get a limit, so a new one is needed.
-                self._close_dialog()
-                if self.game.is_touched:
-                    self._ask_limit()
-                else:
-                    self._start_with_limit()
+            chosen = LIMIT_ON if limit.value else LIMIT_OFF
+            if LIMITS[chosen] == self.game.limit:
+                self._set_limit(chosen)  # A saved game can differ from the setting.
                 return
-            self._set_limit(LIMIT_ON if limit.value else LIMIT_OFF)
-            paint()
-            self.page.update()
+            # The limit of a game never changes, so a new one is needed.
+            self._close_dialog()
+            if self.game.is_touched:
+                self._ask_limit(chosen)
+            else:
+                self._start_with_limit(chosen)
 
         theme.on_select = lambda _: change_theme()
         controls.on_select = lambda _: change_controls()
@@ -690,18 +684,22 @@ class SudokuApp:
         self._limit = limit
         self.page.run_task(save_limit, self._store, limit)
 
-    def _ask_limit(self) -> None:
-        """Ask before the limit replaces the current game. Cancelling leaves it off."""
+    def _ask_limit(self, limit: str) -> None:
+        """Ask before a new limit replaces the current game. Cancelling keeps both."""
+        turning = "on" if limit == LIMIT_ON else "off"
 
         def confirm() -> None:
             if self._dialog is not None:
                 self._close_dialog()
-                self._start_with_limit()
+                self._start_with_limit(limit)
 
         self._open_dialog(
             "Start a new game?",
             [
-                self._dialog_text("Turning on the mistake limit starts a new game. Continue?"),
+                self._dialog_text(
+                    f"Turning {turning} the mistake limit starts a new game. Continue?",
+                    "limit-question",
+                ),
                 ft.OutlinedButton(
                     "Continue",
                     key="confirm-limit",
@@ -719,8 +717,8 @@ class SudokuApp:
             ],
         )
 
-    def _start_with_limit(self) -> None:
-        self._set_limit(LIMIT_ON)
+    def _start_with_limit(self, limit: str) -> None:
+        self._set_limit(limit)
         # A first puzzle nobody has touched is not saved, and neither is its replacement.
         self._start(self._difficulty, save=self._is_stored)
 

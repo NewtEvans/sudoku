@@ -8,23 +8,35 @@ from sudoku.core import generator
 from sudoku.core.board import Board
 from sudoku.core.generator import Difficulty, generate
 from sudoku.core.solver import count_solutions
+from sudoku.core.techniques import Technique, hardest_technique
 
 
 def count_givens(board: Board) -> int:
     return sum(board.is_given(row, col) for row in range(9) for col in range(9))
 
 
-@pytest.mark.parametrize("seed", range(5))
-@pytest.mark.parametrize("difficulty", Difficulty)
-def test_puzzle_has_the_right_clues_and_one_solution(difficulty: Difficulty, seed: int) -> None:
+@pytest.mark.parametrize("seed", range(10))
+@pytest.mark.parametrize(
+    ("difficulty", "needs"),
+    [
+        (Difficulty.EASY, {Technique.ONLY_PLACE}),
+        (Difficulty.MEDIUM, {Technique.ONLY_DIGIT}),
+        (Difficulty.HARD, {Technique.LOCKED, Technique.PAIR}),
+    ],
+)
+def test_puzzle_matches_its_difficulty(
+    difficulty: Difficulty, needs: set[Technique], seed: int
+) -> None:
     board = generate(difficulty, Random(seed))
-    assert count_givens(board) == difficulty.value
-    assert board.to_string().count("0") == 81 - difficulty.value
+    assert hardest_technique(board) in needs
     assert count_solutions(board) == 1
 
 
-def test_harder_puzzles_have_fewer_clues() -> None:
-    assert Difficulty.EASY.value > Difficulty.MEDIUM.value > Difficulty.HARD.value
+@pytest.mark.parametrize("seed", range(10))
+def test_number_of_clues(seed: int) -> None:
+    assert count_givens(generate(Difficulty.EASY, Random(seed))) == 40
+    assert count_givens(generate(Difficulty.MEDIUM, Random(seed))) <= 34
+    assert count_givens(generate(Difficulty.HARD, Random(seed))) <= 28
 
 
 def test_same_seed_gives_the_same_puzzle() -> None:
@@ -44,21 +56,24 @@ def test_puzzles_differ_without_a_seed() -> None:
 
 
 def test_starts_again_when_the_target_is_out_of_reach(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A real miss is too rare to wait for, so make the first two attempts fail.
     remove_clues = generator._remove_clues
     grids: list[str] = []
 
-    def fail_twice(solution: Board, clues: int, rng: Random) -> Board | None:
+    def fail_twice(solution: Board, difficulty: Difficulty, rng: Random) -> Board | None:
         grids.append(solution.to_string())
-        return None if len(grids) <= 2 else remove_clues(solution, clues, rng)
+        return None if len(grids) <= 2 else remove_clues(solution, difficulty, rng)
 
     monkeypatch.setattr(generator, "_remove_clues", fail_twice)
     board = generate(Difficulty.EASY, Random(1))
-    assert count_givens(board) == Difficulty.EASY.value
+    assert count_givens(board) == 40
     assert len(set(grids)) == 3  # Each attempt used a new full grid.
 
 
 def test_remove_clues_reports_an_unreachable_target() -> None:
-    # No sudoku with fewer than 17 clues has a single solution.
-    solution = generator._full_grid(Random(1))
-    assert generator._remove_clues(solution, 16, Random(1)) is None
+    # Not every grid leads to a hard puzzle, so some of these attempts must fail.
+    results = [
+        generator._remove_clues(generator._full_grid(Random(seed)), Difficulty.HARD, Random(seed))
+        for seed in range(10)
+    ]
+    assert None in results
+    assert any(results)

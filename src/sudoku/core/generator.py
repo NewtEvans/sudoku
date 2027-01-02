@@ -5,25 +5,34 @@ from random import Random
 
 from sudoku.core.board import CELLS, SIZE, Board
 from sudoku.core.rules import BOX
-from sudoku.core.solver import count_solutions, solve
+from sudoku.core.solver import solve
+from sudoku.core.techniques import Technique, hardest_technique
 
 
 class Difficulty(Enum):
-    """The value is the number of clues, only a rough measure of difficulty."""
+    """The value is the highest number of clues. _NEEDS says what makes it difficult."""
 
     EASY = 40
     MEDIUM = 34
     HARD = 28
 
 
+# The easiest and the hardest technique that a puzzle may need in the end.
+_NEEDS = {
+    Difficulty.EASY: (Technique.ONLY_PLACE, Technique.ONLY_PLACE),
+    Difficulty.MEDIUM: (Technique.ONLY_DIGIT, Technique.ONLY_DIGIT),
+    Difficulty.HARD: (Technique.LOCKED, Technique.PAIR),
+}
+
+
 def generate(difficulty: Difficulty, rng: Random | None = None) -> Board:
-    """Create a puzzle with exactly one solution.
+    """Create a puzzle with exactly one solution, which can be found without guessing.
 
     Pass a seeded Random to get the same puzzle again.
     """
     rng = rng or Random()
     while True:
-        puzzle = _remove_clues(_full_grid(rng), difficulty.value, rng)
+        puzzle = _remove_clues(_full_grid(rng), difficulty, rng)
         if puzzle is not None:
             return puzzle
 
@@ -43,19 +52,23 @@ def _full_grid(rng: Random) -> Board:
     return Board.from_string(solution.to_string())
 
 
-def _remove_clues(solution: Board, clues: int, rng: Random) -> Board | None:
-    """Empty random cells until only the given number of clues is left.
+def _remove_clues(solution: Board, difficulty: Difficulty, rng: Random) -> Board | None:
+    """Empty random cells until the puzzle is as difficult as it should be.
 
-    Return None when that is not possible without a second solution.
+    Return None when no more cells can be emptied and it is still too easy.
     """
+    easiest, hardest = _NEEDS[difficulty]
     chars = list(solution.to_string())
     left = CELLS
     for index in rng.sample(range(CELLS), CELLS):
-        if left == clues:
-            break
         digit, chars[index] = chars[index], "0"
-        if count_solutions(Board.from_string("".join(chars))) == 1:
-            left -= 1
-        else:
+        # A puzzle that these techniques solve has one solution, so nothing else
+        # has to check that.
+        technique = hardest_technique(Board.from_string("".join(chars)))
+        if technique is None or technique > hardest:
             chars[index] = digit
-    return Board.from_string("".join(chars)) if left == clues else None
+            continue
+        left -= 1
+        if left <= difficulty.value and technique >= easiest:
+            return Board.from_string("".join(chars))
+    return None

@@ -14,6 +14,7 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 - Lint and format: `uv run ruff check .` and `uv run ruff format .`
 - Types: `uv run mypy` (checks `src` and `tools`)
 - Coverage: `uv run pytest --cov`. CI shows it on the summary page of the run; no percentage is required.
+- Speed of creating puzzles: `uv run python tools/measure_speed.py`, or with `--against main` to compare with `main` on the same computer (under a minute). CI shows the comparison on the summary page of a pull request. `tests/core/test_speed.py` counts the work instead of the time; raise its limits only when a change is meant to need more.
 - Add a dependency: `uv add <pkg>` (dev only: `uv add --dev <pkg>`). Never edit `uv.lock` by hand.
 
 ## Architecture

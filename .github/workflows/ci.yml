@@ -23,5 +23,12 @@ jobs:
       - name: Check formatting
         run: uv run ruff format --check .
 
+      - name: Check types
+        run: uv run mypy
+
       - name: Run tests
-        run: uv run pytest
+        run: uv run pytest --cov
+
+      # On the summary page of the run. Only for information: no percentage fails it.
+      - name: Show the coverage
+        run: uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

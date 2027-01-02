@@ -3,19 +3,18 @@
 import asyncio
 from collections.abc import Callable
 from time import monotonic
+from typing import NamedTuple
 
 import flet as ft
 
 from sudoku.core.board import CELLS, SIZE, Board
-from sudoku.core.game import MISTAKE_LIMIT, Game
+from sudoku.core.game import Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.rules import BOX, Cell
 from sudoku.core.save import to_text
+from sudoku.ui.dialogs import SettingsDialog, limit_dialog, new_game_dialog, resume_dialog
 from sudoku.ui.settings import (
     CELL_FIRST,
-    CONTROLS,
-    LIMIT_OFF,
-    LIMIT_ON,
     LIMITS,
     Store,
     load_controls,
@@ -28,12 +27,12 @@ from sudoku.ui.settings import (
     save_theme,
 )
 from sudoku.ui.style import THEMES, CellLook, Palette, cell_looks
+from sudoku.ui.texts import format_time, summary
 
 _MARGIN = 12  # Around the whole screen.
 _GAP = 12  # Between the parts of the screen.
 _HEADER = 52
 _MIN_BUTTON, _MAX_BUTTON = 56, 80  # The number pad.
-_CHOICE = 52  # Buttons in the dialog.
 _PAD_ROWS = 2
 _PAD_GAP = 8
 _SWITCH = 36  # The row with the switch for notes.
@@ -70,6 +69,13 @@ async def main(page: ft.Page) -> None:
 
 def run() -> None:
     ft.run(main)
+
+
+class _NoteGrid(NamedTuple):
+    """The notes of one cell. Each digit has its own place in a 3x3 grid."""
+
+    control: ft.Semantics
+    places: list[tuple[ft.Container, ft.Text]]
 
 
 class SudokuApp:
@@ -180,7 +186,7 @@ class SudokuApp:
         )
 
         self._digits = {(r, c): ft.Text() for r in range(SIZE) for c in range(SIZE)}
-        self._note_grids: dict[Cell, ft.Semantics] = {}  # Built when a cell first needs one.
+        self._note_grids: dict[Cell, _NoteGrid] = {}  # Built when a cell first needs one.
         self._cells = {(r, c): self._build_cell(r, c) for r in range(SIZE) for c in range(SIZE)}
         self._boxes = [
             self._build_box(r, c) for r in range(0, SIZE, BOX) for c in range(0, SIZE, BOX)
@@ -190,7 +196,7 @@ class SudokuApp:
             padding=_THICK,
             content=ft.Column(
                 [
-                    ft.Row(self._boxes[i : i + BOX], spacing=_THICK)
+                    ft.Row([*self._boxes[i : i + BOX]], spacing=_THICK)
                     for i in range(0, len(self._boxes), BOX)
                 ],
                 spacing=_THICK,
@@ -201,14 +207,16 @@ class SudokuApp:
         self._digit_buttons = {digit: self._build_digit(digit) for digit in _DIGITS}
         self._erase_button = _button("erase", ft.Text("Erase", size=15), self._erase, expand=True)
         # Not a Flet switch, for the same reason as in _button().
+        self._pencil = ft.Icon(ft.Icons.EDIT, size=15)
+        self._knob = ft.Container(
+            self._pencil,
+            width=24,
+            height=24,
+            border_radius=12,
+            alignment=ft.Alignment.CENTER,
+        )
         self._switch = ft.Container(
-            ft.Container(
-                ft.Icon(ft.Icons.EDIT, size=15),
-                width=24,
-                height=24,
-                border_radius=12,
-                alignment=ft.Alignment.CENTER,
-            ),
+            self._knob,
             key="notes-switch",
             width=52,
             height=30,
@@ -223,7 +231,7 @@ class SudokuApp:
         digits = list(self._digit_buttons.values())
         pad = ft.Column(
             [
-                ft.Row(digits[:5], spacing=_PAD_GAP),
+                ft.Row([*digits[:5]], spacing=_PAD_GAP),
                 ft.Row([*digits[5:], self._erase_button], spacing=_PAD_GAP),
             ],
             spacing=_PAD_GAP,
@@ -323,7 +331,7 @@ class SudokuApp:
         self.page.bgcolor = palette.page
         self._title.color = self._time.color = self._status.color = palette.ink
         self._time.value = format_time(self.game.seconds)
-        self._status.value = "Generating..." if self._busy else self._summary()
+        self._status.value = "Generating..." if self._busy else summary(self.game, self._difficulty)
         for button in (self._new_game, self._gear, self._erase_button):
             _paint(button, palette, disabled=self._busy)
         self._erase_button.height = button_height
@@ -339,28 +347,23 @@ class SudokuApp:
         self.page.update()
 
     def _draw_notes(self, cell: Cell, look: CellLook, cell_size: int) -> ft.Control:
-        """Bring the notes of a cell up to date. Each digit has its own place in a 3x3 grid."""
+        """Bring the notes of a cell up to date."""
         if cell not in self._note_grids:
-            places = [ft.Container(ft.Text(), alignment=ft.Alignment.CENTER) for _ in _DIGITS]
-            rows = [ft.Row(places[i : i + BOX], spacing=0) for i in range(0, SIZE, BOX)]
-            self._note_grids[cell] = ft.Semantics(
-                content=ft.Column(rows, spacing=0), exclude_semantics=True
-            )
+            self._note_grids[cell] = _build_notes()
         grid = self._note_grids[cell]
-        grid.label = f"Notes: {' '.join(map(str, sorted(look.notes)))}"
+        grid.control.label = f"Notes: {' '.join(map(str, sorted(look.notes)))}"
         palette = self._palette()
-        places = [place for row in grid.content.controls for place in row.controls]
-        for digit, place in zip(_DIGITS, places, strict=True):
+        for digit, (place, text) in zip(_DIGITS, grid.places, strict=True):
             noted = digit in look.notes
             picked = noted and digit == self.game.picked
             place.width = place.height = cell_size / BOX
             place.bgcolor = palette.same if picked else None
             place.border_radius = 3
-            place.content.value = str(digit) if noted else ""
-            place.content.style = ft.TextStyle(
+            text.value = str(digit) if noted else ""
+            text.style = ft.TextStyle(
                 size=cell_size * 0.27, height=1, color=palette.pen if picked else palette.ink
             )
-        return grid
+        return grid.control
 
     def _paint_switch(self, palette: Palette) -> None:
         self._notes_button.disabled = self._busy
@@ -369,8 +372,7 @@ class SudokuApp:
         self._switch.alignment = ft.Alignment.CENTER_RIGHT if on else ft.Alignment.CENTER_LEFT
         self._switch.bgcolor = palette.selected if on else palette.cell
         self._switch.border = ft.Border.all(1, palette.strong_line)
-        knob = self._switch.content
-        knob.bgcolor, knob.content.color = palette.ink, palette.page
+        self._knob.bgcolor, self._pencil.color = palette.ink, palette.page
 
     def _palette(self) -> Palette:
         return THEMES[self._theme].palette
@@ -605,117 +607,48 @@ class SudokuApp:
     def _ask_settings(self) -> None:
         if self._busy or self._dialog is not None:
             return
-        theme = ft.Dropdown(
-            key="theme",
-            label="Theme",
-            value=self._theme,
-            width=240,
-            menu_width=240,
-            options=[ft.DropdownOption(key=key, text=t.name) for key, t in THEMES.items()],
+        settings = SettingsDialog(
+            self._theme,
+            self._controls,
+            self._limit,
+            on_theme=lambda theme: self._set_theme(theme, settings),
+            on_controls=self._set_controls,
+            on_limit=self._change_limit,
+            on_close=self._close_dialog,
         )
-        controls = ft.Dropdown(
-            key="controls",
-            label="Controls",
-            value=self._controls,
-            width=240,
-            menu_width=240,
-            options=[ft.DropdownOption(key=key, text=name) for key, name in CONTROLS.items()],
-        )
-        limit = ft.Switch(
-            key="limit",
-            label=f"Limit of {MISTAKE_LIMIT} mistakes",
-            value=self._limit == LIMIT_ON,
-        )
-        limit_hint = ft.Text("Changing it starts a new game", size=13)
-        close = ft.TextButton(
-            "Close", key="close", height=44, on_click=lambda _: self._close_dialog()
-        )
-        dialog = self._open_dialog(
-            "Settings",
-            [
-                ft.Container(dropdown, padding=ft.Padding.only(top=6))
-                for dropdown in (theme, controls)
-            ]
-            + [limit, limit_hint, close],
-        )
+        self._open_dialog(settings.dialog)
 
-        def paint() -> None:
-            palette = self._palette()
-            dialog.bgcolor = palette.page
-            dialog.shape = _dialog_shape(palette)
-            dialog.title.color = palette.ink
-            _paint_dropdown(theme, palette)
-            _paint_dropdown(controls, palette)
-            _paint_limit(limit, palette)
-            limit_hint.color = palette.ink
-            for option in theme.options:
-                option.leading_icon = _sample(THEMES[option.key].palette)
-            close.style = ft.ButtonStyle(color=palette.ink)
+    def _set_theme(self, theme: str, settings: SettingsDialog) -> None:
+        self._theme = theme
+        settings.paint(self._palette())
+        self._refresh()
+        self.page.run_task(save_theme, self._store, theme)
 
-        def change_theme() -> None:
-            self._theme = theme.value
-            paint()
-            self._refresh()
-            self.page.run_task(save_theme, self._store, self._theme)
-
-        def change_controls() -> None:
-            self._controls = controls.value
-            self.page.run_task(save_controls, self._store, self._controls)
-
-        def change_limit() -> None:
-            chosen = LIMIT_ON if limit.value else LIMIT_OFF
-            if LIMITS[chosen] == self.game.limit:
-                self._set_limit(chosen)  # A saved game can differ from the setting.
-                return
-            # The limit of a game never changes, so a new one is needed.
-            self._close_dialog()
-            if self.game.is_touched:
-                self._ask_limit(chosen)
-            else:
-                self._start_with_limit(chosen)
-
-        theme.on_select = lambda _: change_theme()
-        controls.on_select = lambda _: change_controls()
-        limit.on_change = lambda _: change_limit()
-        paint()
-        self.page.update()
+    def _set_controls(self, controls: str) -> None:
+        self._controls = controls
+        self.page.run_task(save_controls, self._store, controls)
 
     def _set_limit(self, limit: str) -> None:
         self._limit = limit
         self.page.run_task(save_limit, self._store, limit)
 
-    def _ask_limit(self, limit: str) -> None:
-        """Ask before a new limit replaces the current game. Cancelling keeps both."""
-        turning = "on" if limit == LIMIT_ON else "off"
+    def _change_limit(self, limit: str) -> None:
+        if LIMITS[limit] == self.game.limit:
+            self._set_limit(limit)  # A saved game can differ from the setting.
+            return
+        # The limit of a game never changes, so a new one is needed.
+        self._close_dialog()
+        if not self.game.is_touched:
+            self._start_with_limit(limit)
+            return
 
         def confirm() -> None:
             if self._dialog is not None:
                 self._close_dialog()
                 self._start_with_limit(limit)
 
-        self._open_dialog(
-            "Start a new game?",
-            [
-                self._dialog_text(
-                    f"Turning {turning} the mistake limit starts a new game. Continue?",
-                    "limit-question",
-                ),
-                ft.OutlinedButton(
-                    "Continue",
-                    key="confirm-limit",
-                    height=_CHOICE,
-                    style=_button_style(self._palette(), picked=True),
-                    on_click=lambda _: confirm(),
-                ),
-                ft.TextButton(
-                    "Cancel",
-                    key="cancel",
-                    height=44,
-                    style=ft.ButtonStyle(color=self._palette().ink),
-                    on_click=lambda _: self._close_dialog(),
-                ),
-            ],
-        )
+        # Cancelling keeps both the game and the setting.
+        self._open_dialog(limit_dialog(limit, self._palette(), confirm, self._close_dialog))
 
     def _start_with_limit(self, limit: str) -> None:
         self._set_limit(limit)
@@ -731,91 +664,26 @@ class SudokuApp:
         """Ask for a difficulty. Cancelling keeps the current game."""
         if self._busy or self._dialog is not None:
             return
-        palette = self._palette()
-        cancel = ft.TextButton(
-            "Close" if self.game.is_over else "Cancel",
-            key="cancel",
-            height=44,
-            style=ft.ButtonStyle(color=palette.ink),
-            on_click=lambda _: self._close_dialog(),
-        )
-        results = [
-            self._dialog_text(f"Time: {format_time(self.game.seconds)}", "result-time"),
-            self._dialog_text(_mistakes(self.game), "result"),
-        ]
         self._open_dialog(
-            title,
-            [
-                *(results if self.game.is_over else []),
-                self._dialog_text("Choose the next puzzle:"),
-                *self._choices(),
-                cancel,
-            ],
+            new_game_dialog(title, self.game, self._palette(), self._choose, self._close_dialog)
         )
 
     def _ask_resume(self) -> None:
-        """Show what was saved, so that the time does not start at a surprising value.
+        """Offer the saved game. The time stands still until the player answers.
 
-        The time stands still until the player answers. A tap outside goes on.
+        A tap outside goes on with it.
         """
         self._open_dialog(
-            "Continue game?",
-            [
-                self._dialog_text(self._summary(), "saved-game"),
-                self._dialog_text(f"Time: {format_time(self.game.seconds)}", "saved-time"),
-                ft.OutlinedButton(
-                    "Continue",
-                    key="continue",
-                    height=_CHOICE,
-                    style=_button_style(self._palette(), picked=True),
-                    on_click=lambda _: self._close_dialog(),
-                ),
-                self._dialog_text("Or start a new puzzle:"),
-                *self._choices(),
-            ],
-        )
-
-    def _choices(self) -> list[ft.Control]:
-        """Build a button for each difficulty that starts a new game."""
-        return [
-            ft.OutlinedButton(
-                _name(difficulty),
-                key=f"choose-{difficulty.name.lower()}",
-                height=_CHOICE,
-                style=_button_style(self._palette()),
-                on_click=lambda _, difficulty=difficulty: self._choose(difficulty),
+            resume_dialog(
+                self.game, self._difficulty, self._palette(), self._close_dialog, self._choose
             )
-            for difficulty in Difficulty
-        ]
-
-    def _dialog_text(self, text: str, key: str | None = None) -> ft.Text:
-        return ft.Text(text, key=key, size=15, color=self._palette().ink)
-
-    def _summary(self) -> str:
-        return f"{_name(self._difficulty)} \u00b7 {_mistakes(self.game)}"
-
-    def _open_dialog(self, title: str, controls: list[ft.Control]) -> ft.AlertDialog:
-        palette = self._palette()
-        dialog = ft.AlertDialog(
-            title=ft.Text(title, size=22, weight=ft.FontWeight.BOLD, color=palette.ink),
-            content=ft.Column(
-                controls,
-                width=240,
-                tight=True,
-                spacing=_PAD_GAP,
-                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            ),
-            content_padding=ft.Padding.only(left=24, top=12, right=24, bottom=12),
-            actions_padding=0,
-            scrollable=True,
-            bgcolor=palette.page,
-            shape=_dialog_shape(palette),
-            on_dismiss=lambda _: self._forget_dialog(dialog),
         )
+
+    def _open_dialog(self, dialog: ft.AlertDialog) -> None:
+        dialog.on_dismiss = lambda _: self._forget_dialog(dialog)
         self._count_time()
         self._dialog = dialog
         self.page.show_dialog(dialog)
-        return dialog
 
     def _choose(self, difficulty: Difficulty) -> None:
         if self._dialog is not None:
@@ -858,21 +726,6 @@ class SudokuApp:
             self._refresh()
 
 
-def _name(difficulty: Difficulty) -> str:
-    return difficulty.name.capitalize()
-
-
-def format_time(seconds: float) -> str:
-    minutes, rest = divmod(int(seconds), 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours}:{minutes:02}:{rest:02}" if hours else f"{minutes}:{rest:02}"
-
-
-def _mistakes(game: Game) -> str:
-    limit = "" if game.limit is None else f"/{game.limit}"
-    return f"Mistakes: {game.mistakes}{limit}"
-
-
 def _button(
     key: str, content: ft.Control, on_click: Callable[[], None], expand: bool = False
 ) -> ft.Container:
@@ -891,6 +744,16 @@ def _button(
     )
 
 
+def _build_notes() -> _NoteGrid:
+    texts = [ft.Text() for _ in _DIGITS]
+    places = [ft.Container(text, alignment=ft.Alignment.CENTER) for text in texts]
+    rows: list[ft.Control] = [
+        ft.Row([*places[i : i + BOX]], spacing=0) for i in range(0, SIZE, BOX)
+    ]
+    control = ft.Semantics(content=ft.Column(rows, spacing=0), exclude_semantics=True)
+    return _NoteGrid(control, list(zip(places, texts, strict=True)))
+
+
 def _paint(
     button: ft.Container, palette: Palette, disabled: bool = False, picked: bool = False
 ) -> None:
@@ -900,57 +763,7 @@ def _paint(
     button.opacity = 0.4 if disabled else 1
     texts = button.content.controls if isinstance(button.content, ft.Column) else [button.content]
     for text in texts:
-        text.color = palette.ink
+        if isinstance(text, (ft.Text, ft.Icon)):
+            text.color = palette.ink
         if isinstance(text, ft.Text):
             text.weight = ft.FontWeight.W_600
-
-
-def _paint_dropdown(dropdown: ft.Dropdown, palette: Palette) -> None:
-    dropdown.text_style = ft.TextStyle(size=15, color=palette.ink)
-    dropdown.label_style = ft.TextStyle(size=15, color=palette.ink)
-    dropdown.border = ft.OutlineInputBorder(
-        side=ft.BorderSide(1, palette.strong_line), border_radius=8
-    )
-    dropdown.bgcolor = palette.cell
-    for option in dropdown.options:
-        option.style = ft.ButtonStyle(color=palette.ink, text_style=ft.TextStyle(size=15))
-
-
-def _paint_limit(switch: ft.Switch, palette: Palette) -> None:
-    """Make the switch look like the one for notes."""
-    state = ft.ControlState
-    switch.label_text_style = ft.TextStyle(size=15, color=palette.ink)
-    switch.thumb_color = palette.ink
-    switch.track_color = {state.SELECTED: palette.selected, state.DEFAULT: palette.cell}
-    switch.track_outline_color = palette.strong_line
-
-
-def _sample(palette: Palette) -> ft.Control:
-    """Show the main colors of a theme as three stripes."""
-    return ft.Container(
-        ft.Row(
-            [
-                ft.Container(width=10, height=20, bgcolor=color)
-                for color in (palette.page, palette.same, palette.pen)
-            ],
-            spacing=0,
-            tight=True,
-        ),
-        border=ft.Border.all(1, palette.strong_line),
-    )
-
-
-def _dialog_shape(palette: Palette) -> ft.OutlinedBorder:
-    # Without the line a black dialog would not stand out from a black page.
-    return ft.RoundedRectangleBorder(radius=12, side=ft.BorderSide(1, palette.line))
-
-
-def _button_style(palette: Palette, picked: bool = False) -> ft.ButtonStyle:
-    """Make the buttons in the dialog look like the ones on the game screen."""
-    return ft.ButtonStyle(
-        color=palette.ink,
-        bgcolor=palette.selected if picked else palette.cell,
-        side=ft.BorderSide(1, palette.line),
-        shape=ft.RoundedRectangleBorder(radius=8),
-        text_style=ft.TextStyle(size=15, weight=ft.FontWeight.W_600),
-    )

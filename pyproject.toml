@@ -21,7 +21,9 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "flet[all]>=1.1.4",
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
 ]
 
@@ -62,3 +64,19 @@ pythonpath = ["tests"]
 [tool.ruff.lint.isort]
 # Treat our package as first-party even before a module exists (e.g. tests written first).
 known-first-party = ["sudoku"]
+
+[tool.mypy]
+files = ["src", "tools"]
+# Every function has types, also the ones that return nothing.
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[tool.coverage.run]
+source = ["sudoku"]
+# Much faster for the solver. It can not measure branches before Python 3.14.
+core = "sysmon"
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

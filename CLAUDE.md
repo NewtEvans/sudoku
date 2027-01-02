@@ -12,6 +12,8 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 - Tests: `uv run pytest`
 - One test: `uv run pytest tests/core/test_game.py::test_name` (or `-k <expression>`)
 - Lint and format: `uv run ruff check .` and `uv run ruff format .`
+- Types: `uv run mypy` (checks `src` and `tools`)
+- Coverage: `uv run pytest --cov`. CI shows it on the summary page of the run; no percentage is required.
 - Add a dependency: `uv add <pkg>` (dev only: `uv add --dev <pkg>`). Never edit `uv.lock` by hand.
 
 ## Architecture
@@ -30,6 +32,8 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 
 ### UI
 - `SudokuApp` in `ui/app.py` builds the controls once. `_refresh()` then sets all their colors, sizes and texts from the game, window and theme. Player changes go through `_changed()`, which redraws and saves.
+- `ui/dialogs.py` builds the dialogs and holds no state of the game. `SudokuApp` passes in what they show and functions for the answers, and opens them with `_open_dialog()`. A new dialog belongs there. Texts that both files need are in `ui/texts.py`.
+- Keep a reference to an inner control that changes later instead of reaching for it through `content`, which has no exact type.
 - Redraw only from the event loop. Puzzle generation is slow, so it runs in a thread while `_busy` blocks input.
 - Call `_count_time()` before changing anything that `_time_runs()` depends on, or the timer counts wrongly.
 - Screen buttons are `ft.Container`s made by `_button()`, not Flet buttons, which would take keyboard focus and react to Enter.
@@ -42,7 +46,7 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 
 ## Workflow
 1. One GitHub issue → one branch (`feat/...`, `fix/...`, `chore/...`) → one PR with `Closes #N`.
-2. Before each commit: ruff check, ruff format --check and pytest all pass.
+2. Before each commit: ruff check, ruff format --check, mypy and pytest all pass.
 3. Commit messages follow Conventional Commits (`feat:`, `fix:`, `test:`, `chore:`, `docs:`).
 4. The agent pushes its branch. It opens the PR when `gh` is available; otherwise it drafts the PR title and body for the maintainer. **Only the maintainer merges.** Never merge, and never push to `main` directly.
 5. After each PR, stop and summarize: what was done, the key lesson, the next step.

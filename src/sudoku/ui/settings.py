@@ -5,7 +5,7 @@ import logging
 from collections.abc import Container
 from typing import Any, Protocol
 
-from sudoku.core.game import Game
+from sudoku.core.game import MISTAKE_LIMIT, Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.save import from_text
 from sudoku.ui.style import THEMES
@@ -13,6 +13,7 @@ from sudoku.ui.style import THEMES
 # Apps started with `flet run` share one store, so the keys name this one.
 _THEME_KEY = "sudoku.theme"
 _CONTROLS_KEY = "sudoku.controls"
+_LIMIT_KEY = "sudoku.limit"
 _GAME_KEY = "sudoku.game"
 _LOAD_TIMEOUT = 3  # Seconds. Nothing is drawn until everything is loaded.
 _SAVE_TIMEOUT = 5  # Seconds. A browser that was closed meanwhile never answers.
@@ -22,6 +23,11 @@ DEFAULT_THEME = "paper"
 DIGIT_FIRST, CELL_FIRST = "digit", "cell"
 CONTROLS = {DIGIT_FIRST: "Digit first", CELL_FIRST: "Cell first"}
 DEFAULT_CONTROLS = DIGIT_FIRST
+
+# How many mistakes lose a new game. These keys are stored as well.
+LIMIT_OFF, LIMIT_ON = "off", "on"
+LIMITS = {LIMIT_OFF: None, LIMIT_ON: MISTAKE_LIMIT}
+DEFAULT_LIMIT = LIMIT_OFF
 
 
 class Store(Protocol):
@@ -48,6 +54,15 @@ async def load_controls(store: Store) -> str:
 
 async def save_controls(store: Store, controls: str) -> None:
     await _save_choice(store, _CONTROLS_KEY, controls)
+
+
+async def load_limit(store: Store) -> str:
+    """Return the saved key of LIMITS, or the default one if there is none that can be used."""
+    return await _load_choice(store, _LIMIT_KEY, LIMITS, DEFAULT_LIMIT)
+
+
+async def save_limit(store: Store, limit: str) -> None:
+    await _save_choice(store, _LIMIT_KEY, limit)
 
 
 async def _load_choice(store: Store, key: str, choices: Container[str], default: str) -> str:

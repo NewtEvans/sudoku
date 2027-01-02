@@ -10,6 +10,7 @@ from sudoku.core.generator import Difficulty, generate
 from sudoku.core.rules import Cell, is_solved, peers
 from sudoku.core.solver import count_solutions, solve
 
+MISTAKE_LIMIT = 3  # For games that are played with a limit.
 _MAX_SECONDS = 10**9  # About 30 years. More can only be a damaged save.
 
 
@@ -18,15 +19,19 @@ class Game:
 
     Digit first: pick() a digit, then tap() or note() the cells it goes to.
     Cell first: choose() a cell, then enter() or enter_note() the digits for it.
+    With a limit, that many mistakes lose the game. Nothing can be changed then.
     """
 
-    def __init__(self, board: Board) -> None:
+    def __init__(self, board: Board, limit: int | None = None) -> None:
         """Start with a puzzle that has one solution, the one the player must find."""
+        if limit is not None and limit < 1:
+            raise ValueError(f"the limit must be at least 1, got {limit}")
         solution = solve(board)
         if solution is None:
             raise ValueError("the puzzle has no solution")
         self._board = board.copy()
         self._solution = solution
+        self._limit = limit
         self._selected: Cell | None = None
         self._position: Cell | None = None
         self._picked: int | None = None
@@ -36,9 +41,11 @@ class Game:
         self._clashes: frozenset[Cell] = frozenset()
 
     @classmethod
-    def new(cls, difficulty: Difficulty, rng: Random | None = None) -> Game:
+    def new(
+        cls, difficulty: Difficulty, rng: Random | None = None, limit: int | None = None
+    ) -> Game:
         """Start a game with a freshly generated puzzle."""
-        return cls(generate(difficulty, rng))
+        return cls(generate(difficulty, rng), limit)
 
     @classmethod
     def restore(
@@ -49,8 +56,9 @@ class Game:
         picked: int | None,
         seconds: int,
         notes: Mapping[Cell, Set[int]],
+        limit: int | None = None,
     ) -> Game:
-        """Continue a game from its puzzle, values, mistakes_made, picked digit, time and noted.
+        """Continue a game from what its properties returned. The notes are those of noted.
 
         Raises ValueError if they can not come from one game.
         """
@@ -58,7 +66,9 @@ class Game:
             raise ValueError("the puzzle must have exactly one solution")
         if not 0 <= seconds <= _MAX_SECONDS:
             raise ValueError("the time is out of range")
-        game = cls(puzzle)
+        if limit is not None and len(mistakes) > limit:
+            raise ValueError("there are more mistakes than the limit allows")
+        game = cls(puzzle, limit)
         game._seconds = float(seconds)
         if picked is not None:
             game.pick(picked)
@@ -127,20 +137,38 @@ class Game:
         return frozenset(self._mistakes)
 
     @property
+    def limit(self) -> int | None:
+        """How many mistakes lose the game, or None if they never do."""
+        return self._limit
+
+    @property
     def seconds(self) -> float:
         """How long the game has been played."""
         return self._seconds
 
     def add_time(self, seconds: float) -> None:
-        """Count more playing time. A won game takes no more."""
+        """Count more playing time. A game that is over takes no more."""
         if seconds < 0:
             raise ValueError(f"seconds must not be negative, got {seconds}")
-        if not self.is_won:
+        if not self.is_over:
             self._seconds += seconds
+
+    @property
+    def is_touched(self) -> bool:
+        """Tell whether a new game would lose anything: digits, notes or mistakes."""
+        return self.values != self.puzzle or bool(self._mistakes or self._notes)
 
     @property
     def is_won(self) -> bool:
         return is_solved(self._board)
+
+    @property
+    def is_lost(self) -> bool:
+        return self._limit is not None and self.mistakes >= self._limit
+
+    @property
+    def is_over(self) -> bool:
+        return self.is_lost or self.is_won
 
     def get(self, row: int, col: int) -> int:
         return self._board.get(row, col)
@@ -207,6 +235,8 @@ class Game:
         Tapping it again replaces it.
         Placing the last one of a digit picks the next digit and leaves the cell.
         """
+        if self.is_lost:
+            return
         was_selected = self._selected == (row, col)
         self.select(row, col)
         value = self._board.get(row, col)
@@ -226,6 +256,8 @@ class Game:
         Mistakes do not count there, because the digit may still belong here.
         A correct digit is picked, like in tap(). A mistake is only selected.
         """
+        if self.is_lost:
+            return
         self.select(row, col)
         if self._is_right(row, col):
             self._picked = self._board.get(row, col)
@@ -250,7 +282,7 @@ class Game:
         """
         _check(digit)
         cell = self._selected
-        if cell is None or self._is_right(*cell) or self.remaining(digit) == 0:
+        if self.is_lost or cell is None or self._is_right(*cell) or self.remaining(digit) == 0:
             return
         self._clashes = frozenset()
         self._picked = digit
@@ -263,7 +295,7 @@ class Game:
         """
         _check(digit)
         cell = self._selected
-        if cell is None or self._board.get(*cell) != EMPTY:
+        if self.is_lost or cell is None or self._board.get(*cell) != EMPTY:
             return
         self._clashes = frozenset()
         self._picked = digit
@@ -308,7 +340,7 @@ class Game:
     def erase(self) -> None:
         """Clear the mistake in the current cell, or the notes if it is empty."""
         self._clashes = frozenset()
-        if self._selected is None:
+        if self.is_lost or self._selected is None:
             return
         if self.is_wrong(*self._selected):
             self._board.set(*self._selected, EMPTY)

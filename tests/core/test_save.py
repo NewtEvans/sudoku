@@ -145,6 +145,10 @@ def test_text_that_is_not_a_save(text: str) -> None:
         {"seconds": None},
         {"seconds": True},
         {"seconds": 10**400},
+        {"limit": 0},
+        {"limit": 1},  # Fewer than the mistakes made.
+        {"limit": "3"},
+        {"limit": True},
     ],
     ids=str,
 )
@@ -176,6 +180,26 @@ def test_save_from_before_the_timer_starts_at_zero() -> None:
     game, _ = from_text(json.dumps(data))
     assert game.seconds == 0
     assert game.mistakes == 2
+
+
+@pytest.mark.parametrize("limit", [None, 3])
+def test_limit_is_saved(limit: int | None) -> None:
+    game, _ = from_text(to_text(Game(Board.from_string(PUZZLE), limit), Difficulty.EASY))
+    assert game.limit == limit
+
+
+def test_save_from_before_the_limit_has_none() -> None:
+    data = json.loads(changed())
+    del data["limit"]
+    assert from_text(json.dumps(data))[0].limit is None
+
+
+def test_lost_game_stays_lost() -> None:
+    game = Game(Board.from_string(PUZZLE), 3)
+    game.choose(*CELL)
+    for digit in (1, 2, 9):
+        game.enter(digit)
+    assert from_text(to_text(game, Difficulty.EASY))[0].is_lost
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-"""What is kept between runs: the settings and the game in progress."""
+"""What is kept between runs: the settings, the game in progress and the statistics."""
 
 import asyncio
 import logging
@@ -8,6 +8,7 @@ from typing import Any, Protocol
 from sudoku.core.game import MISTAKE_LIMIT, Game
 from sudoku.core.generator import Difficulty
 from sudoku.core.save import from_text
+from sudoku.core.stats import Stats
 from sudoku.ui.style import THEMES
 
 # Apps started with `flet run` share one store, so the keys name this one.
@@ -15,6 +16,7 @@ _THEME_KEY = "sudoku.theme"
 _CONTROLS_KEY = "sudoku.controls"
 _LIMIT_KEY = "sudoku.limit"
 _GAME_KEY = "sudoku.game"
+_STATS_KEY = "sudoku.stats"
 _LOAD_TIMEOUT = 3  # Seconds. Nothing is drawn until everything is loaded.
 _SAVE_TIMEOUT = 5  # Seconds. A browser that was closed meanwhile never answers.
 DEFAULT_THEME = "paper"
@@ -98,3 +100,29 @@ async def save_game(store: Store, text: str) -> None:
         await asyncio.wait_for(store.set(_GAME_KEY, text), _SAVE_TIMEOUT)
     except Exception:
         logging.exception("cannot save the game")
+
+
+async def load_stats(store: Store) -> Stats | None:
+    """Return the saved statistics, or empty ones if there are none or they are damaged.
+
+    None means that they could not be read this time. They may still be fine, so they
+    must not be replaced.
+    """
+    try:
+        saved = await asyncio.wait_for(store.get(_STATS_KEY), _LOAD_TIMEOUT)
+    except Exception:
+        logging.exception("cannot read the statistics")
+        return None
+    try:
+        return Stats() if saved is None else Stats.from_text(saved)
+    except ValueError:
+        logging.exception("the statistics are damaged")
+        return Stats()
+
+
+async def save_stats(store: Store, text: str) -> None:
+    """Store what Stats.to_text() returned."""
+    try:
+        await asyncio.wait_for(store.set(_STATS_KEY, text), _SAVE_TIMEOUT)
+    except Exception:
+        logging.exception("cannot save the statistics")

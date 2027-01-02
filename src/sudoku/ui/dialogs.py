@@ -7,6 +7,7 @@ import flet as ft
 
 from sudoku.core.game import MISTAKE_LIMIT, Game
 from sudoku.core.generator import Difficulty
+from sudoku.core.stats import Results, Stats
 from sudoku.ui.settings import CONTROLS, LIMIT_OFF, LIMIT_ON
 from sudoku.ui.style import THEMES, Palette
 from sudoku.ui.texts import difficulty_name, format_time, mistakes, summary
@@ -23,12 +24,17 @@ def new_game_dialog(
     palette: Palette,
     on_choose: Callable[[Difficulty], None],
     on_cancel: Callable[[], None],
+    new_best: bool = False,
 ) -> ft.AlertDialog:
     """Ask for a difficulty. After a game that is over, show its result as well."""
     results = [
         _text(f"Time: {format_time(game.seconds)}", palette, "result-time"),
         _text(mistakes(game), palette, "result"),
     ]
+    if new_best:
+        best = _text("New best time!", palette, "new-best")
+        best.weight = ft.FontWeight.BOLD
+        results.insert(0, best)
     return _dialog(
         title,
         palette,
@@ -80,6 +86,53 @@ def limit_dialog(
             _cancel("Cancel", palette, on_cancel),
         ],
     )
+
+
+def stats_dialog(
+    stats: Stats | None,
+    palette: Palette,
+    on_reset: Callable[[], None],
+    on_close: Callable[[], None],
+) -> ft.AlertDialog:
+    """Show the results of every difficulty. None means that they could not be loaded."""
+    close = _cancel("Close", palette, on_close, key="close")
+    if stats is None:
+        problem = "The statistics could not be loaded. Restart the app to try again."
+        return _dialog("Statistics", palette, [_text(problem, palette, "stats-problem"), close])
+    found = [(difficulty, stats.of(difficulty)) for difficulty in Difficulty]
+    reset = _button("Reset", "reset-stats", palette, on_reset)
+    is_empty = all(results == Results() for _, results in found)
+    return _dialog(
+        "Statistics",
+        palette,
+        [*(_results(*each, palette) for each in found), *([] if is_empty else [reset]), close],
+    )
+
+
+def reset_dialog(
+    palette: Palette, on_confirm: Callable[[], None], on_cancel: Callable[[], None]
+) -> ft.AlertDialog:
+    return _dialog(
+        "Reset statistics?",
+        palette,
+        [
+            _text("This deletes the results of all difficulties.", palette),
+            _button("Reset", "confirm-reset", palette, on_confirm, picked=True),
+            _cancel("Cancel", palette, on_cancel),
+        ],
+    )
+
+
+def _results(difficulty: Difficulty, results: Results, palette: Palette) -> ft.Control:
+    """Show one difficulty in short lines, which fit a narrow screen and a large font."""
+    key = f"stats-{difficulty.name.lower()}"
+    name = _text(difficulty_name(difficulty), palette)
+    name.weight = ft.FontWeight.BOLD
+    lines = [f"Won: {results.won} \u00b7 Lost: {results.lost}"]
+    if results.best is not None and results.average is not None:
+        best, average = format_time(results.best), format_time(results.average)
+        lines.append(f"Best: {best} \u00b7 Average: {average}")
+    return ft.Column([name, _text("\n".join(lines), palette, key)], spacing=0)
 
 
 class SettingsDialog:

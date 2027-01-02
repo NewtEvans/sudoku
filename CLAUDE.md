@@ -29,6 +29,7 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 - Two ways to play. Digit first: `pick()` a digit, then `tap()` or `note()` cells. Cell first: `choose()` a cell, then `enter()` or `enter_note()` digits. New rules must work in both. Correct digits are locked; only mistakes can be replaced or erased.
 - The mistake limit belongs to the game and never changes during it, so changing the setting starts a new game. Use `is_over` (won or lost) to ask whether the game has ended, not `is_won`.
 - `core/save.py` turns a game into versioned JSON, and `Game.restore()` checks that the state is consistent. When adding a field, either give it a default for older saves (as `seconds` does) or raise `_VERSION`, which refuses all older saves.
+- `core/stats.py` counts finished games. It remembers the last counted puzzle, so the same game never counts twice, even if the app ends between storing the game and the statistics.
 
 ### UI
 - `SudokuApp` in `ui/app.py` builds the controls once. `_refresh()` then sets all their colors, sizes and texts from the game, window and theme. Player changes go through `_changed()`, which redraws and saves.
@@ -37,7 +38,7 @@ Android sudoku app in Python with Flet. The roadmap and decisions live in GitHub
 - Redraw only from the event loop. Puzzle generation is slow, so it runs in a thread while `_busy` blocks input.
 - Call `_count_time()` before changing anything that `_time_runs()` depends on, or the timer counts wrongly.
 - Screen buttons are `ft.Container`s made by `_button()`, not Flet buttons, which would take keyboard focus and react to Enter.
-- `ui/settings.py` stores the settings (theme, controls, mistake limit) and the game in `SharedPreferences`, each under its own key, so that a damaged one does not reset the others. Storage errors are logged and never stop the app.
+- `ui/settings.py` stores the settings (theme, controls, mistake limit), the game and the statistics in `SharedPreferences`, each under its own key, so that a damaged one does not reset the others. Storage errors are logged and never stop the app.
 - The keys of `THEMES` in `ui/style.py` and of `CONTROLS` and `LIMITS` in `ui/settings.py` are stored on players' devices, so never rename them.
 
 ### Tests
